@@ -29,6 +29,12 @@ import {
   RecordPaymentDialog,
 } from "@/components/admin/money-dialogs";
 import { PaydayBreakdown } from "@/components/admin/payday-breakdown";
+import {
+  PayModeFields,
+  payModeArgs,
+  payModeState,
+  type PayModeValue,
+} from "@/components/admin/pay-mode-fields";
 import { StaffMonth } from "@/components/admin/staff-month";
 import { PaydayStatusBadge } from "@/components/app/payday-status";
 import { Banner } from "@/components/ui/banner";
@@ -50,7 +56,6 @@ import { EmptyState } from "@/components/ui/states";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { TBody, TD, TH, THead, TR, Table } from "@/components/ui/table";
 import { toast } from "@/components/ui/toaster";
-import { useQuery } from "@/lib/convex";
 import { cn } from "@/lib/utils";
 import { PayoutDialog, PayoutList } from "@/components/app/payout";
 import {
@@ -609,7 +614,7 @@ export function SalaryTab({ data }: Props) {
   const { busy, run } = useRun();
   return (
     <>
-      <SectionTitle description="The earliest row is the salary at joining (it fixes the Joining Reserve). Changes start on the first day of a pay cycle. Any row can be corrected; changes after joining can be removed.">
+      <SectionTitle description="The earliest row is the salary at joining (it fixes the Joining Reserve). A change can start on any day: the pay cycle running that day ends the day before, and the new salary and pay mode apply from that day. The newest change wins: setting one earlier than a change already saved replaces that later change.">
         Salary history
       </SectionTitle>
       <Table>
@@ -674,8 +679,8 @@ export function SalaryTab({ data }: Props) {
           ))}
         </TBody>
       </Table>
-      {data.revisionOptions.length > 0 ? (
-        <ReviseForm data={data} />
+      {data.revisionRange !== null ? (
+        <ReviseForm data={data} range={data.revisionRange} />
       ) : (
         <Banner tone="info">
           {data.profile.status === "exited"
@@ -689,7 +694,7 @@ export function SalaryTab({ data }: Props) {
 
 type TermsRow = Props["data"]["terms"][number];
 
-/** Corrects one salary row: amount, pay mode and, for a later change, the cycle it starts on. */
+/** Corrects one salary row: amount, pay mode and, for a later change, the day it starts. */
 function EditTermsDialog({
   terms,
   isJoining,
@@ -698,18 +703,11 @@ function EditTermsDialog({
   isJoining: boolean;
 }) {
   const edit = useMutation(api.people.editTerms);
-  const payModes = useQuery(api.people.payModes, {});
   const { busy, run } = useRun();
   const [open, setOpen] = useState(false);
   const [salary, setSalary] = useState(String(terms.monthlySalary));
-  const [payMode, setPayMode] = useState(terms.payMode);
-  const [start, setStart] = useState(String(terms.effectiveFromIndex));
-  const options = [
-    { index: terms.effectiveFromIndex, date: terms.effectiveFromDate },
-    ...terms.startOptions,
-  ]
-    .filter((o, i, all) => all.findIndex((x) => x.index === o.index) === i)
-    .sort((a, b) => a.index - b.index);
+  const [mode, setMode] = useState(payModeState(terms));
+  const [start, setStart] = useState(terms.effectiveFromDate);
   return (
     <Dialog
       open={open}
@@ -717,8 +715,8 @@ function EditTermsDialog({
         setOpen(next);
         if (next) {
           setSalary(String(terms.monthlySalary));
-          setPayMode(terms.payMode);
-          setStart(String(terms.effectiveFromIndex));
+          setMode(payModeState(terms));
+          setStart(terms.effectiveFromDate);
         }
       }}
     >
@@ -730,43 +728,44 @@ function EditTermsDialog({
       </DialogTrigger>
       <DialogContent
         title={isJoining ? "Edit salary at joining" : "Edit salary change"}
-        description="Recalculates every payday it covers. Not allowed while payments sit on paydays that would move: remove those in the Ledger first."
+        description="Recalculates every payday it covers. Payments and adjustments on paydays that change move to the payday now covering the same days."
       >
         <form
           className="flex flex-col gap-4"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (mode.payMode === "") return;
             const ok = await run(
               () =>
                 edit({
                   termsId: terms.termsId,
                   monthlySalary: Number(salary),
-                  payMode,
-                  effectiveFromIndex: isJoining ? undefined : Number(start),
+                  ...payModeArgs({
+                    ...mode,
+                    payMode: mode.payMode as PayModeValue,
+                  }),
+                  effectiveFrom: isJoining ? undefined : start,
                 }),
               "Salary corrected.",
             );
             if (ok) setOpen(false);
           }}
         >
-          {isJoining ? null : (
+          {isJoining || terms.startRange === null ? null : (
             <Field
               id="edit-terms-start"
-              label="Starting"
-              hint="Only the first day of a pay cycle."
+              label="Applies from"
+              hint="Any day after the change before it (and before the change after it)."
             >
               {(p) => (
-                <NativeSelect
+                <Input
                   {...p}
+                  type="date"
+                  min={terms.startRange!.min}
+                  max={terms.startRange!.max ?? undefined}
                   value={start}
                   onChange={(e) => setStart(e.target.value)}
-                >
-                  {options.map((o) => (
-                    <option key={o.index} value={o.index}>
-                      {formatDay(o.date, "EEE d MMM yyyy")}
-                    </option>
-                  ))}
-                </NativeSelect>
+                />
               )}
             </Field>
           )}
@@ -782,21 +781,11 @@ function EditTermsDialog({
               />
             )}
           </Field>
-          <Field id="edit-terms-mode" label="Pay mode">
-            {(p) => (
-              <NativeSelect
-                {...p}
-                value={payMode}
-                onChange={(e) => setPayMode(e.target.value as typeof payMode)}
-              >
-                {payModes?.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </NativeSelect>
-            )}
-          </Field>
+          <PayModeFields
+            idPrefix="edit-terms"
+            value={mode}
+            onChange={setMode}
+          />
           <DialogFooter>
             <DialogClose asChild>
               <Button variant="ghost">Cancel</Button>
@@ -811,16 +800,19 @@ function EditTermsDialog({
   );
 }
 
-function ReviseForm({ data }: Props) {
+function ReviseForm({
+  data,
+  range,
+}: Props & { range: NonNullable<StaffData["revisionRange"]> }) {
   const revise = useMutation(api.people.reviseTerms);
-  const payModes = useQuery(api.people.payModes, {});
   const { busy, run } = useRun();
   const latest = data.terms.at(-1)!;
-  const [effective, setEffective] = useState(
-    String(data.revisionOptions[0].index),
-  );
+  const [effective, setEffective] = useState(range.suggested);
   const [salary, setSalary] = useState(String(latest.monthlySalary));
-  const [payMode, setPayMode] = useState(latest.payMode);
+  const [mode, setMode] = useState(payModeState(latest));
+  const replaces = data.terms.filter(
+    (t, i) => i > 0 && t.effectiveFromDate >= effective,
+  );
   return (
     <Card>
       <CardBody>
@@ -828,13 +820,26 @@ function ReviseForm({ data }: Props) {
           className="grid gap-4 sm:grid-cols-3"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (mode.payMode === "") return;
+            if (
+              replaces.length > 0 &&
+              !window.confirm(
+                `This replaces the change${replaces.length > 1 ? "s" : ""} from ${replaces
+                  .map((t) => formatDate(t.effectiveFromDate))
+                  .join(", ")}. Continue?`,
+              )
+            )
+              return;
             await run(
               () =>
                 revise({
                   staffId: data.profile.staffId,
-                  effectiveFromIndex: Number(effective),
+                  effectiveFrom: effective,
                   monthlySalary: Number(salary),
-                  payMode,
+                  ...payModeArgs({
+                    ...mode,
+                    payMode: mode.payMode as PayModeValue,
+                  }),
                 }),
               "Revision saved.",
             );
@@ -845,21 +850,18 @@ function ReviseForm({ data }: Props) {
           </h3>
           <Field
             id="rev-from"
-            label="Starting"
-            hint="Only the first day of a pay cycle."
+            label="Applies from"
+            hint="Any day, past or future. The cycle running that day ends the day before."
           >
             {(p) => (
-              <NativeSelect
+              <Input
                 {...p}
+                type="date"
+                min={range.min}
+                max={range.max}
                 value={effective}
                 onChange={(e) => setEffective(e.target.value)}
-              >
-                {data.revisionOptions.map((o) => (
-                  <option key={o.index} value={o.index}>
-                    {formatDay(o.date, "EEE d MMM yyyy")}
-                  </option>
-                ))}
-              </NativeSelect>
+              />
             )}
           </Field>
           <Field id="rev-salary" label="Monthly salary (₹)">
@@ -874,21 +876,19 @@ function ReviseForm({ data }: Props) {
               />
             )}
           </Field>
-          <Field id="rev-mode" label="Pay mode">
-            {(p) => (
-              <NativeSelect
-                {...p}
-                value={payMode}
-                onChange={(e) => setPayMode(e.target.value as typeof payMode)}
-              >
-                {payModes?.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </NativeSelect>
-            )}
-          </Field>
+          <PayModeFields idPrefix="rev" value={mode} onChange={setMode} />
+          {replaces.length > 0 ? (
+            <div className="sm:col-span-3">
+              <Banner tone="warning">
+                The newest change wins: saving replaces the change
+                {replaces.length > 1 ? "s" : ""} from{" "}
+                {replaces
+                  .map((t) => formatDate(t.effectiveFromDate))
+                  .join(", ")}
+                .
+              </Banner>
+            </div>
+          ) : null}
           <div className="flex justify-end sm:col-span-3">
             <Button type="submit" loading={busy}>
               Save revision
@@ -1470,6 +1470,7 @@ export function ReserveTab({ data }: Props) {
           />
         </CardBody>
       </Card>
+      <ReservePeriodsSection data={data} />
       {editable && profile.reserveStatus === "held" ? (
         <Card>
           <CardBody>
@@ -1531,6 +1532,303 @@ export function ReserveTab({ data }: Props) {
         </Button>
       ) : null}
     </>
+  );
+}
+
+/** Reserves after joining, early payouts, and the "Pay out reserve" action. */
+function ReservePeriodsSection({ data }: Props) {
+  const { schedule, profile } = data;
+  const removePeriod = useMutation(api.people.removeReservePeriod);
+  const { busy, run } = useRun();
+  const editable =
+    profile.status === "active" && profile.lastWorkingDay === null;
+  const periods = schedule.reservePeriods;
+  const payouts = schedule.reservePayouts;
+  return (
+    <>
+      <SectionTitle description="Pay out the reserve held now, with extra days if you like (those days' pay comes out of their normal payday, so nothing is paid twice), and hold a new period as reserve. A held reserve is paid with the final settlement.">
+        Reserve payouts and new reserves
+      </SectionTitle>
+      <Card>
+        <CardBody>
+          <DetailList
+            rows={[
+              {
+                label: "Held now (all reserves)",
+                value: formatINR(schedule.heldReserve),
+                strong: true,
+              },
+            ]}
+          />
+        </CardBody>
+      </Card>
+      {periods.length > 0 ? (
+        <Table>
+          <THead>
+            <TR>
+              <TH>Days</TH>
+              <TH>Amount</TH>
+              <TH>Status</TH>
+              <TH />
+            </TR>
+          </THead>
+          <TBody>
+            {periods.map((p) => (
+              <TR key={p.id}>
+                <TD className="whitespace-nowrap">
+                  {formatDay(p.startDate, "d MMM")} –{" "}
+                  {formatDay(p.endDate, "d MMM yyyy")}
+                </TD>
+                <TD className="tabular">{formatINR(p.amount)}</TD>
+                <TD>{RESERVE_STATUS[p.status]}</TD>
+                <TD className="text-right">
+                  {editable && p.status === "held" && p.paidKey === null ? (
+                    <Button
+                      variant="ghost"
+                      loading={busy}
+                      onClick={() => {
+                        if (
+                          !window.confirm(
+                            "Remove this reserve? Its days go back to their normal payday.",
+                          )
+                        )
+                          return;
+                        void run(
+                          () =>
+                            removePeriod({
+                              periodId: p.id as Id<"reservePeriods">,
+                            }),
+                          "Reserve removed.",
+                        );
+                      }}
+                    >
+                      <Icon icon={Undo2} />
+                      Remove
+                    </Button>
+                  ) : null}
+                </TD>
+              </TR>
+            ))}
+          </TBody>
+        </Table>
+      ) : null}
+      {payouts.length > 0 ? (
+        <Table>
+          <THead>
+            <TR>
+              <TH>Paid on</TH>
+              <TH>What</TH>
+              <TH>Amount</TH>
+              <TH>Paid</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {payouts.map((p) => (
+              <TR key={p.key}>
+                <TD className="whitespace-nowrap">
+                  {p.payments[0] ? formatDate(p.payments[0].paidOn) : "—"}
+                </TD>
+                <TD>
+                  {[
+                    p.includesJoining ? "Joining Reserve" : null,
+                    ...periods
+                      .filter((x) => p.periodIds.includes(x.id))
+                      .map(
+                        (x) =>
+                          `${formatDay(x.startDate, "d MMM")} – ${formatDay(x.endDate, "d MMM")}`,
+                      ),
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}
+                </TD>
+                <TD className="tabular">{formatINR(p.amount)}</TD>
+                <TD className="tabular">{formatINR(p.paid)}</TD>
+              </TR>
+            ))}
+          </TBody>
+        </Table>
+      ) : null}
+      {editable ? <PayOutReserveDialog data={data} /> : null}
+    </>
+  );
+}
+
+function PayOutReserveDialog({ data }: Props) {
+  const release = useMutation(api.people.releaseReserve);
+  const { busy, run } = useRun();
+  const [open, setOpen] = useState(false);
+  const today = data.today;
+  const [paidOn, setPaidOn] = useState(today);
+  const [mode, setMode] = useState<"cash" | "upi" | "bank">("upi");
+  const [withExtra, setWithExtra] = useState(false);
+  const [extraFrom, setExtraFrom] = useState("");
+  const [extraTo, setExtraTo] = useState("");
+  const [withNew, setWithNew] = useState(true);
+  const [newFrom, setNewFrom] = useState("");
+  const [newTo, setNewTo] = useState("");
+  const [note, setNote] = useState("");
+  const heldNow = data.schedule.heldReserve;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          setPaidOn(today);
+          setWithExtra(false);
+          setExtraFrom("");
+          setExtraTo("");
+          setWithNew(true);
+          setNewFrom("");
+          setNewTo("");
+          setNote("");
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="secondary" className="self-start">
+          <Icon icon={ClipboardCheck} />
+          Pay out reserve / add a new reserve
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        title="Pay out reserve"
+        description={`Pays the reserve held now (${formatINR(heldNow)}) in one payment, with any extra days you add. The amount is worked out from attendance.`}
+      >
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const ok = await run(
+              () =>
+                release({
+                  staffId: data.profile.staffId,
+                  paidOn,
+                  mode,
+                  note: note.trim() || undefined,
+                  ...(withExtra ? { extraFrom, extraTo } : {}),
+                  ...(withNew
+                    ? { newReserveFrom: newFrom, newReserveTo: newTo }
+                    : {}),
+                }),
+              "Reserve saved.",
+            );
+            if (ok) setOpen(false);
+          }}
+        >
+          <Field id="ro-paid-on" label="Paid on">
+            {(p) => (
+              <Input
+                {...p}
+                type="date"
+                max={today}
+                value={paidOn}
+                onChange={(e) => setPaidOn(e.target.value)}
+              />
+            )}
+          </Field>
+          <PaymentModeSelect id="ro-mode" value={mode} onChange={setMode} />
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={withExtra}
+              onChange={(e) => setWithExtra(e.target.checked)}
+            />
+            Also pay extra days with it
+          </label>
+          {withExtra ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field
+                id="ro-extra-from"
+                label="Extra days from"
+                hint="Taken out of their normal payday."
+              >
+                {(p) => (
+                  <Input
+                    {...p}
+                    type="date"
+                    value={extraFrom}
+                    onChange={(e) => setExtraFrom(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field id="ro-extra-to" label="to">
+                {(p) => (
+                  <Input
+                    {...p}
+                    type="date"
+                    min={extraFrom || undefined}
+                    value={extraTo}
+                    onChange={(e) => setExtraTo(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+          ) : null}
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={withNew}
+              onChange={(e) => setWithNew(e.target.checked)}
+            />
+            Hold a new period as reserve
+          </label>
+          {withNew ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field
+                id="ro-new-from"
+                label="New reserve from"
+                hint="These days' pay is held until they leave."
+              >
+                {(p) => (
+                  <Input
+                    {...p}
+                    type="date"
+                    value={newFrom}
+                    onChange={(e) => setNewFrom(e.target.value)}
+                  />
+                )}
+              </Field>
+              <Field id="ro-new-to" label="to">
+                {(p) => (
+                  <Input
+                    {...p}
+                    type="date"
+                    min={newFrom || undefined}
+                    value={newTo}
+                    onChange={(e) => setNewTo(e.target.value)}
+                  />
+                )}
+              </Field>
+            </div>
+          ) : null}
+          <Field id="ro-note" label="Note (optional)">
+            {(p) => (
+              <Input
+                {...p}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            )}
+          </Field>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button
+              type="submit"
+              loading={busy}
+              disabled={
+                (withExtra && (!extraFrom || !extraTo)) ||
+                (withNew && (!newFrom || !newTo))
+              }
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

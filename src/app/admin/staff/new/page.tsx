@@ -25,17 +25,21 @@ import { PageHeader } from "@/components/ui/page-header";
 import { PasswordInput } from "@/components/ui/password-input";
 import { toast } from "@/components/ui/toaster";
 import { useQuery } from "@/lib/convex";
+import {
+  PayModeFields,
+  payModeArgs,
+  type PayModeValue,
+} from "@/components/admin/pay-mode-fields";
 import { usePropertyScope } from "@/components/app/property-scope";
 import { friendlyError } from "@/lib/errors";
 import { formatDay, formatINR, todayIn } from "@/lib/format";
 
-type PayMode = "monthly_10th" | "half_16day";
+type PayMode = PayModeValue;
 type Errors = Partial<Record<string, string>>;
 
 export default function NewStaffPage() {
   const router = useRouter();
   const create = useAction(api.people.create);
-  const payModes = useQuery(api.people.payModes, {});
   const scope = usePropertyScope();
   const departments = useQuery(api.people.departments, {});
   const [form, setForm] = useState({
@@ -46,6 +50,8 @@ export default function NewStaffPage() {
     joinDate: todayIn(),
     monthlySalary: "",
     payMode: "" as PayMode | "",
+    cycleDays: "15",
+    payDelayDays: "0",
     paidUpTo: "",
     reserveStatus: "held" as "held" | "released" | "forfeited",
     canMarkAttendance: false,
@@ -67,7 +73,7 @@ export default function NewStaffPage() {
       ? {
           joinDate: form.joinDate,
           monthlySalary: salary,
-          payMode: form.payMode,
+          ...payModeArgs({ ...form, payMode: form.payMode }),
         }
       : "skip",
   );
@@ -86,6 +92,14 @@ export default function NewStaffPage() {
     if (!Number.isInteger(salary) || salary <= 0)
       e.monthlySalary = "Enter the monthly salary in whole rupees.";
     if (!form.payMode) e.payMode = "Choose the pay mode.";
+    if (form.payMode === "custom") {
+      const days = Number(form.cycleDays);
+      const delay = Number(form.payDelayDays || 0);
+      if (!Number.isInteger(days) || days < 1 || days > 90)
+        e.payMode = "A custom cycle must be 1 to 90 days long.";
+      else if (!Number.isInteger(delay) || delay < 0 || delay > 30)
+        e.payMode = "The payday can be 0 to 30 days after the cycle ends.";
+    }
     if (
       form.reserveStatus === "forfeited" &&
       form.reserveForfeitReason.trim().length < 3
@@ -133,7 +147,7 @@ export default function NewStaffPage() {
               department: form.department,
               joinDate: form.joinDate,
               monthlySalary: salary,
-              payMode: form.payMode as PayMode,
+              ...payModeArgs({ ...form, payMode: form.payMode as PayMode }),
               paidUpToIndex: form.paidUpTo ? Number(form.paidUpTo) : undefined,
               reserveStatus: form.reserveStatus,
               reserveForfeitReason:
@@ -281,27 +295,25 @@ export default function NewStaffPage() {
                 />
               )}
             </Field>
-            <Field
-              id="payMode"
-              label="Pay mode"
+            <PayModeFields
+              idPrefix="payMode"
+              placeholder="Choose…"
               hint="Never shown to the staff member."
               error={errors.payMode}
-            >
-              {(p) => (
-                <NativeSelect
-                  {...p}
-                  value={form.payMode}
-                  onChange={(e) => set("payMode", e.target.value as PayMode)}
-                >
-                  <option value="">Choose…</option>
-                  {payModes?.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {m.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              )}
-            </Field>
+              value={{
+                payMode: form.payMode,
+                cycleDays: form.cycleDays,
+                payDelayDays: form.payDelayDays,
+              }}
+              onChange={(next) =>
+                setForm((f) => ({
+                  ...f,
+                  payMode: next.payMode,
+                  cycleDays: next.cycleDays,
+                  payDelayDays: next.payDelayDays,
+                }))
+              }
+            />
             {preview && !Array.isArray(preview) ? (
               <p className="text-sm text-foreground-secondary sm:col-span-2">
                 Joining Reserve:{" "}

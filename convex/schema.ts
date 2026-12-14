@@ -108,6 +108,8 @@ export default defineSchema({
     lastWorkingDay: v.optional(v.string()),
     reserveStatus: vReserveStatus,
     reserveForfeitReason: v.optional(v.string()),
+    /** Set when the Joining Reserve was paid out early: the payout key it was paid under. */
+    reservePaidKey: v.optional(v.string()),
     /** Where their salary is paid (UPI / bank), as approved or set by an admin. */
     payout: v.optional(vPayout),
     /** A change they asked for, waiting for an admin's approval. */
@@ -126,15 +128,35 @@ export default defineSchema({
     .index("by_phone", ["phone"]),
 
   // Salary history. The earliest row is the terms at joining (it fixes the
-  // Joining Reserve); later rows start on a cycle's first day.
+  // Joining Reserve); later rows may start on any day after it (the cycle
+  // running then is cut short; the new terms win from their date).
   salaryTerms: defineTable({
     staffId: v.id("staff"),
     effectiveFromIndex: v.number(),
     monthlySalary: v.number(),
     payMode: vPayMode,
+    /** Custom cycle only: length in days, and days after its last day that it is paid. */
+    cycleDays: v.optional(v.number()),
+    payDelayDays: v.optional(v.number()),
     createdBy: v.optional(v.id("users")),
     createdAt: v.number(),
   }).index("by_staff_effective", ["staffId", "effectiveFromIndex"]),
+
+  // Reserve periods after joining: days whose pay is held back from their
+  // payday ("held", paid with the final settlement) or was paid early with a
+  // reserve payout ("released", `paidKey` = that payout's key). Periods of
+  // one person never overlap each other or the Joining Reserve.
+  reservePeriods: defineTable({
+    staffId: v.id("staff"),
+    startIndex: v.number(),
+    endIndex: v.number(),
+    /** "reserve": held as a new reserve; "extra": extra days paid with a reserve payout. */
+    kind: v.union(v.literal("reserve"), v.literal("extra")),
+    status: vReserveStatus,
+    paidKey: v.optional(v.string()),
+    createdBy: v.optional(v.id("users")),
+    createdAt: v.number(),
+  }).index("by_staff", ["staffId"]),
 
   // Current mark only. One per staff + date.
   attendance: defineTable({

@@ -41,10 +41,11 @@ import {
 import {
   PAY_MODE_LABELS,
   computeSchedule,
+  customCycleProblem,
   finalKey,
   pastKey,
-  isValidRevisionStart,
-  revisionStarts,
+  payModeLabel,
+  reservePayoutKey,
   sortTerms,
   type PayMode,
   type Schedule,
@@ -55,6 +56,7 @@ import {
   allStaff,
   engineInputFor,
   loadStaff,
+  reservePeriodsOf,
   scheduleFor,
   termsOf,
   toTerms,
@@ -67,8 +69,14 @@ import {
   payoutSummary,
   vPayoutInput,
 } from "./lib/payout";
-import { cycleStartsAfter, termsProblem, type Terms } from "./lib/payroll";
-import { vAdjustmentType, vPayMode, vReserveStatus } from "./lib/validators";
+import { RESERVE_DAYS, termsProblem, type Terms } from "./lib/payroll";
+import { notifyPayment } from "./notifications";
+import {
+  vAdjustmentType,
+  vPayMode,
+  vPaymentMode,
+  vReserveStatus,
+} from "./lib/validators";
 
 function check<T>(
   result:
@@ -116,7 +124,7 @@ export const list = adminQuery({
           lastWorkingDay: staff.lastWorkingDay ?? null,
           monthlySalary: terms.monthlySalary,
           payMode: terms.payMode,
-          payModeLabel: PAY_MODE_LABELS[terms.payMode],
+          payModeLabel: payModeLabel(terms),
           pending: schedule.pending,
           next: schedule.next && {
             date: schedule.next.dueDate,
@@ -184,6 +192,8 @@ export const get = adminQuery({
     );
     if (schedule.settlement)
       paydayDates.set(schedule.settlement.key, schedule.settlement.dueDate);
+    for (const payout of schedule.reservePayouts)
+      paydayDates.set(payout.key, payout.payments[0]?.paidOn ?? today);
     const editable = staff.status === "active";
     // Absent and half days, for the Paydays tab's calendar.
     const absences = Object.entries(input.attendance)
@@ -232,42 +242,49 @@ export const get = adminQuery({
         effectiveFromDate: toRealDate(t.effectiveFromIndex),
         monthlySalary: t.monthlySalary,
         payMode: t.payMode,
-        payModeLabel: PAY_MODE_LABELS[t.payMode],
+        cycleDays: t.cycleDays ?? null,
+        payDelayDays: t.payDelayDays ?? null,
+        payModeLabel: payModeLabel(t),
         isCurrent: t._id === current._id,
         isFuture: t.effectiveFromIndex > todayIndex,
         canCancel: editable && i > 0 && t.effectiveFromIndex > todayIndex,
         /** Any row can be corrected (and any change after joining removed) while they work here. */
         canEdit: editable,
         canDelete: editable && i > 0,
-        /** For changes after joining: the cycle first days it could start on instead. */
-        startOptions:
+        /** For changes after joining: the range of days it could start on instead (any day between its neighbours). */
+        startRange:
           editable && i > 0
-            ? cycleStartsAfter(
-                staff.joinDate,
-                termRows.slice(0, i),
-                termRows[i + 1]?.effectiveFromIndex ?? null,
-                24,
-              ).map((index) => ({ index, date: toRealDate(index) }))
-            : [],
+            ? {
+                min: toRealDate(termRows[i - 1].effectiveFromIndex + 1),
+                max:
+                  termRows[i + 1] !== undefined
+                    ? toRealDate(termRows[i + 1].effectiveFromIndex - 1)
+                    : null,
+              }
+            : null,
         createdAt: t.createdAt,
       })),
       current: {
         monthlySalary: current.monthlySalary,
         payMode: current.payMode,
-        payModeLabel: PAY_MODE_LABELS[current.payMode],
+        payModeLabel: payModeLabel(current),
       },
-      revisionOptions:
+      /** A new salary or pay mode may start on any day in this range (null: can't revise now). */
+      revisionRange:
         editable && staff.lastWorkingDay === undefined
-          ? revisionStarts(
-              { joinDate: staff.joinDate, terms: termRows, today },
-              6,
-            ).map((index) => ({
-              index,
-              date: toRealDate(index),
-            }))
-          : [],
+          ? {
+              min: toRealDate(termRows[0].effectiveFromIndex + 1),
+              max: addRealDays(today, REVISION_MAX_DAYS_AHEAD),
+              suggested: toRealDate(
+                Math.max(todayIndex, termRows[0].effectiveFromIndex + 1),
+              ),
+            }
+          : null,
       schedule: {
         reserve: schedule.reserve,
+        reservePeriods: schedule.reservePeriods,
+        reservePayouts: schedule.reservePayouts,
+        heldReserve: schedule.heldReserve,
         pending: schedule.pending,
         next: schedule.next && paydayRow(staff, schedule.next, today),
         settlement: schedule.settlement,
@@ -325,11 +342,18 @@ export const get = adminQuery({
 
 /** For the add-staff form: paydays already due, to choose "Paid up to". */
 export const previewOpening = adminQuery({
-  args: { joinDate: v.string(), monthlySalary: v.number(), payMode: vPayMode },
+  args: {
+    joinDate: v.string(),
+    monthlySalary: v.number(),
+    payMode: vPayMode,
+    cycleDays: v.optional(v.number()),
+    payDelayDays: v.optional(v.number()),
+  },
   handler: async (_ctx, args) => {
     if (
       !isoDateSchema.safeParse(args.joinDate).success ||
-      !(args.monthlySalary > 0)
+      !(args.monthlySalary > 0) ||
+      customCycleProblem(args) !== null
     )
       return [];
     const today = todayInIndia();
@@ -340,7 +364,7 @@ export const previewOpening = adminQuery({
         {
           effectiveFromIndex: joinIndexFromRealDate(args.joinDate),
           monthlySalary: args.monthlySalary,
-          payMode: args.payMode,
+          ...termsMode(args),
         },
       ],
       attendance: {},
@@ -383,6 +407,9 @@ const newStaffArgs = {
   joinDate: v.string(),
   monthlySalary: v.number(),
   payMode: vPayMode,
+  /** Custom cycle only: its length in days, and days after its last day that it is paid. */
+  cycleDays: v.optional(v.number()),
+  payDelayDays: v.optional(v.number()),
   /** The last payday already settled outside the app (its company-day index), if any. */
   paidUpToIndex: v.optional(v.number()),
   reserveStatus: vReserveStatus,
@@ -408,7 +435,10 @@ export const create = adminAction({
     // Someone the Livoza Hub already added as Staff has an account here but
     // no staff record yet: this adds their pay details to that account (they
     // keep signing in through the hub; the password typed here isn't used).
-    const hubLogin: Id<"users"> | null = await ctx.runQuery(internal.people.hubLoginWithoutRecord, { phone });
+    const hubLogin: Id<"users"> | null = await ctx.runQuery(
+      internal.people.hubLoginWithoutRecord,
+      { phone },
+    );
     await ctx.runQuery(internal.people.checkNewStaff, {
       ...details,
       phone,
@@ -421,7 +451,10 @@ export const create = adminAction({
       try {
         userId = await createLogin(ctx, phone, initialPassword);
       } catch {
-        throw appError("CONFLICT", "That mobile number already has an account.");
+        throw appError(
+          "CONFLICT",
+          "That mobile number already has an account.",
+        );
       }
     }
     try {
@@ -437,7 +470,8 @@ export const create = adminAction({
       );
       return { staffId };
     } catch (error) {
-      if (hubLogin === null) await ctx.runMutation(internal.people.removeLogin, { userId });
+      if (hubLogin === null)
+        await ctx.runMutation(internal.people.removeLogin, { userId });
       throw error;
     }
   },
@@ -452,7 +486,8 @@ export const hubLoginWithoutRecord = internalQuery({
       .query("users")
       .withIndex("phone", (q) => q.eq("phone", phone))
       .first();
-    if (user === null || user.hubUserId === undefined || user.role !== "staff") return null;
+    if (user === null || user.hubUserId === undefined || user.role !== "staff")
+      return null;
     const record = await ctx.db
       .query("staff")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
@@ -470,6 +505,8 @@ type NewStaff = {
   joinDate: string;
   monthlySalary: number;
   payMode: PayMode;
+  cycleDays?: number;
+  payDelayDays?: number;
   paidUpToIndex?: number;
   reserveStatus: Doc<"staff">["reserveStatus"];
   reserveForfeitReason?: string;
@@ -493,6 +530,8 @@ async function validateNewStaff(
       "The joining date can be at most 60 days ahead.",
     );
   const monthlySalary = check(salarySchema.safeParse(args.monthlySalary));
+  const cycleProblem = customCycleProblem(args);
+  if (cycleProblem) throw appError("INVALID_INPUT", cycleProblem);
   if (
     args.reserveStatus === "forfeited" &&
     !args.reserveForfeitReason?.trim()
@@ -519,7 +558,7 @@ async function validateNewStaff(
       {
         effectiveFromIndex: joinIndexFromRealDate(joinDate),
         monthlySalary,
-        payMode: args.payMode,
+        ...termsMode(args),
       },
     ],
     attendance: {},
@@ -568,7 +607,11 @@ async function requireOpenProperty(
 }
 
 export const checkNewStaff = internalQuery({
-  args: { ...newStaffArgs, organizationId: v.id("organizations"), ownLogin: v.optional(v.id("users")) },
+  args: {
+    ...newStaffArgs,
+    organizationId: v.id("organizations"),
+    ownLogin: v.optional(v.id("users")),
+  },
   handler: async (ctx, { ownLogin, ...args }) => {
     await validateNewStaff(ctx, args, todayInIndia(), ownLogin);
     return null;
@@ -596,7 +639,9 @@ export const insertStaff = internalMutation({
       role: "staff",
       organizationId: args.organizationId,
       name: valid.name,
-      mustChangePassword: fromHub ? undefined : (args.mustChangePassword ?? true),
+      mustChangePassword: fromHub
+        ? undefined
+        : (args.mustChangePassword ?? true),
     });
     const staffId = await ctx.db.insert("staff", {
       organizationId: args.organizationId,
@@ -621,7 +666,7 @@ export const insertStaff = internalMutation({
       staffId,
       effectiveFromIndex: joinIndexFromRealDate(valid.joinDate),
       monthlySalary: valid.monthlySalary,
-      payMode: args.payMode,
+      ...termsMode(args),
       createdBy: args.createdBy,
       createdAt: now,
     });
@@ -854,9 +899,7 @@ async function requireMoneyFits(
     joinDate: staff.joinDate,
     terms,
   });
-  const keys = new Set(schedule.paydays.map((p) => p.key));
-  keys.add(finalKey(staff._id));
-  keys.add(pastKey(staff._id));
+  const keys = moneyKeys(staff, schedule);
   const lost = [
     ...input.payments
       .filter((p) => !keys.has(p.paydayKey))
@@ -876,13 +919,21 @@ async function requireMoneyFits(
   }
 }
 
-/** Corrects one salary row: amount and pay mode, and for a later change, the cycle it starts on. */
+/**
+ * Corrects one salary row: amount and pay mode, and for a later change, the
+ * day it starts (any day between the rows before and after it). Payments and
+ * adjustments on paydays that change move to the payday now covering the
+ * same days (see relinkMoney).
+ */
 export const editTerms = adminMutation({
   args: {
     termsId: v.id("salaryTerms"),
     monthlySalary: v.number(),
     payMode: vPayMode,
-    effectiveFromIndex: v.optional(v.number()),
+    cycleDays: v.optional(v.number()),
+    payDelayDays: v.optional(v.number()),
+    /** A real date (YYYY-MM-DD) for the start of a change after joining. */
+    effectiveFrom: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.termsId);
@@ -895,27 +946,40 @@ export const editTerms = adminMutation({
     );
     const i = docs.findIndex((d) => d._id === row._id);
     const effectiveFromIndex =
-      i === 0
+      i === 0 || args.effectiveFrom === undefined
         ? row.effectiveFromIndex
-        : (args.effectiveFromIndex ?? row.effectiveFromIndex);
-    const terms = docs.map((d, j) =>
-      j === i
-        ? { effectiveFromIndex, monthlySalary, payMode: args.payMode }
-        : toTerms(d),
-    );
+        : startIndexOf(args.effectiveFrom);
+    const mode = termsMode(args);
+    const edited = { effectiveFromIndex, monthlySalary, ...mode };
+    const terms = docs.map((d, j) => (j === i ? edited : toTerms(d)));
+    if (
+      i > 0 &&
+      (effectiveFromIndex <= docs[i - 1].effectiveFromIndex ||
+        (docs[i + 1] !== undefined &&
+          effectiveFromIndex >= docs[i + 1].effectiveFromIndex))
+    ) {
+      throw appError(
+        "INVALID_DATE",
+        "Choose a day after the change before it and before the change after it.",
+      );
+    }
     const problem = termsProblem(staff.joinDate, terms);
     if (problem) throw appError("INVALID_DATE", problem);
-    await requireMoneyFits(ctx, staff, terms);
+    const prev = toTerms(row);
     if (
       effectiveFromIndex === row.effectiveFromIndex &&
       monthlySalary === row.monthlySalary &&
-      args.payMode === row.payMode
+      sameMode(prev, edited)
     )
       return null;
-    await ctx.db.patch(row._id, {
-      effectiveFromIndex,
-      monthlySalary,
-      payMode: args.payMode,
+    const moved = await applyTerms(ctx, staff, terms, async () => {
+      await ctx.db.patch(row._id, {
+        effectiveFromIndex,
+        monthlySalary,
+        payMode: mode.payMode,
+        cycleDays: mode.cycleDays,
+        payDelayDays: mode.payDelayDays,
+      });
     });
     await writeAudit(ctx, {
       organizationId: staff.organizationId,
@@ -928,13 +992,14 @@ export const editTerms = adminMutation({
         before: {
           effectiveFrom: toRealDate(row.effectiveFromIndex),
           monthlySalary: row.monthlySalary,
-          payMode: row.payMode,
+          payMode: payModeLabel(prev),
         },
         after: {
           effectiveFrom: toRealDate(effectiveFromIndex),
           monthlySalary,
-          payMode: args.payMode,
+          payMode: payModeLabel(edited),
         },
+        moneyMoved: moved,
       },
     });
     return null;
@@ -961,8 +1026,9 @@ export const deleteTerms = adminMutation({
     const problem = termsProblem(staff.joinDate, terms);
     if (problem)
       throw appError("CONFLICT", `${problem} Correct that change first.`);
-    await requireMoneyFits(ctx, staff, terms);
-    await ctx.db.delete(termsId);
+    await applyTerms(ctx, staff, terms, async () => {
+      await ctx.db.delete(termsId);
+    });
     await writeAudit(ctx, {
       organizationId: staff.organizationId,
       actorUserId: ctx.admin.userId,
@@ -1013,6 +1079,7 @@ export const deleteStaff = adminMutation({
         .query("pastRecords")
         .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
         .collect(),
+      reservePeriods: await reservePeriodsOf(ctx, staff._id),
     };
     for (const list of Object.values(rows))
       for (const doc of list) await ctx.db.delete(doc._id);
@@ -1185,20 +1252,22 @@ function requireEditable(staff: Doc<"staff">) {
     );
 }
 
-/** Payments already recorded for paydays whose cycle starts on or after `fromIndex`. */
-function paymentsFrom(schedule: Schedule, fromIndex: number) {
-  return schedule.paydays.filter(
-    (p) => p.cycleStartIndex >= fromIndex && p.paid > 0,
-  );
-}
-
-/** A salary revision or pay-mode change, from the first day of a cycle. */
+/**
+ * A salary revision or pay-mode change from any day the admin picks (past or
+ * future). The newest change wins: the cycle running on that day is cut
+ * short the day before, and any change already set for that day or later is
+ * replaced (it stays in the audit log). Payments and adjustments on paydays
+ * that no longer exist move to the payday now covering the same days.
+ */
 export const reviseTerms = adminMutation({
   args: {
     staffId: v.id("staff"),
-    effectiveFromIndex: v.number(),
+    /** The real date (YYYY-MM-DD) the new terms apply from. */
+    effectiveFrom: v.string(),
     monthlySalary: v.number(),
     payMode: vPayMode,
+    cycleDays: v.optional(v.number()),
+    payDelayDays: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const staff = await loadStaff(ctx, ctx.admin, args.staffId);
@@ -1209,67 +1278,191 @@ export const reviseTerms = adminMutation({
         "A last working day is set. Cancel it to revise the salary.",
       );
     const monthlySalary = check(salarySchema.safeParse(args.monthlySalary));
+    const mode = termsMode(args);
+    const cycleProblem = customCycleProblem(mode);
+    if (cycleProblem) throw appError("INVALID_INPUT", cycleProblem);
     const today = todayInIndia();
-    const input = await engineInputFor(ctx, staff, today);
-    if (
-      !isValidRevisionStart(
-        { joinDate: staff.joinDate, terms: input.terms, today },
-        args.effectiveFromIndex,
-      )
-    ) {
+    const date = check(isoDateSchema.safeParse(args.effectiveFrom));
+    if (date > addRealDays(today, REVISION_MAX_DAYS_AHEAD))
       throw appError(
         "INVALID_DATE",
-        "Changes can only start on the first day of a pay cycle, from today on.",
+        `A change can start at most ${REVISION_MAX_DAYS_AHEAD} days ahead.`,
       );
-    }
-    if (
-      paymentsFrom(computeSchedule(input), args.effectiveFromIndex).length > 0
-    ) {
+    const effectiveFromIndex = startIndexOf(date);
+    const docs = (await termsOf(ctx, staff._id)).sort(
+      (a, b) => a.effectiveFromIndex - b.effectiveFromIndex,
+    );
+    if (effectiveFromIndex <= docs[0].effectiveFromIndex)
       throw appError(
-        "CONFLICT",
-        "Payments are already recorded for a payday after that date.",
+        "INVALID_DATE",
+        "A change must start after the joining date. To change the salary at joining, edit that row.",
       );
-    }
-    const previous = sortTerms(input.terms).at(-1)!;
+    const kept = docs.filter((d) => d.effectiveFromIndex < effectiveFromIndex);
+    const replaced = docs.filter(
+      (d) => d.effectiveFromIndex >= effectiveFromIndex,
+    );
+    const previous = toTerms(kept.at(-1)!);
+    const next = { effectiveFromIndex, monthlySalary, ...mode };
     if (
+      replaced.length === 0 &&
       previous.monthlySalary === monthlySalary &&
-      previous.payMode === args.payMode
+      sameMode(previous, next)
     ) {
       throw appError(
         "INVALID_INPUT",
-        "That's the same salary and pay mode as now.",
+        "That's the same salary and pay mode as before that day.",
       );
     }
-    const termsId = await ctx.db.insert("salaryTerms", {
-      staffId: staff._id,
-      effectiveFromIndex: args.effectiveFromIndex,
-      monthlySalary,
-      payMode: args.payMode,
-      createdBy: ctx.admin.userId,
-      createdAt: Date.now(),
-    });
+    let termsId: Id<"salaryTerms"> | null = null;
+    const moved = await applyTerms(
+      ctx,
+      staff,
+      [...kept.map(toTerms), next],
+      async () => {
+        for (const d of replaced) await ctx.db.delete(d._id);
+        termsId = await ctx.db.insert("salaryTerms", {
+          staffId: staff._id,
+          effectiveFromIndex,
+          monthlySalary,
+          payMode: mode.payMode,
+          cycleDays: mode.cycleDays,
+          payDelayDays: mode.payDelayDays,
+          createdBy: ctx.admin.userId,
+          createdAt: Date.now(),
+        });
+      },
+    );
     await writeAudit(ctx, {
       organizationId: staff.organizationId,
       actorUserId: ctx.admin.userId,
       action:
-        previous.payMode !== args.payMode
+        previous.payMode !== next.payMode || !sameMode(previous, next)
           ? "salary.mode_changed"
           : "salary.revised",
       entityType: "salaryTerms",
-      entityId: termsId,
+      entityId: termsId!,
       staffId: staff._id,
       metadata: {
-        effectiveFrom: toRealDate(args.effectiveFromIndex),
+        effectiveFrom: toRealDate(effectiveFromIndex),
         before: {
           monthlySalary: previous.monthlySalary,
-          payMode: previous.payMode,
+          payMode: payModeLabel(previous),
         },
-        after: { monthlySalary, payMode: args.payMode },
+        after: { monthlySalary, payMode: payModeLabel(next) },
+        replacedChanges: replaced.map((d) => ({
+          effectiveFrom: toRealDate(d.effectiveFromIndex),
+          monthlySalary: d.monthlySalary,
+          payMode: payModeLabel(d),
+        })),
+        moneyMoved: moved,
       },
     });
-    return null;
+    return { replaced: replaced.length, moneyMoved: moved };
   },
 });
+
+/** How far ahead a salary change may be set. */
+const REVISION_MAX_DAYS_AHEAD = 365;
+
+/** A real date as the company day a change starts on (the 31st counts as the 1st of the next month). */
+function startIndexOf(date: string): number {
+  return joinIndexFromRealDate(check(isoDateSchema.safeParse(date)));
+}
+
+/** The pay-mode part of terms, with the custom cycle's numbers only for a custom cycle. */
+function termsMode(args: {
+  payMode: PayMode;
+  cycleDays?: number;
+  payDelayDays?: number;
+}): Pick<Terms, "payMode" | "cycleDays" | "payDelayDays"> {
+  if (args.payMode !== "custom") return { payMode: args.payMode };
+  const mode = {
+    payMode: args.payMode,
+    cycleDays: args.cycleDays,
+    payDelayDays: args.payDelayDays ?? 0,
+  };
+  const problem = customCycleProblem(mode);
+  if (problem) throw appError("INVALID_INPUT", problem);
+  return mode;
+}
+
+function sameMode(a: Terms, b: Terms): boolean {
+  return (
+    a.payMode === b.payMode &&
+    (a.payMode !== "custom" ||
+      (a.cycleDays === b.cycleDays &&
+        (a.payDelayDays ?? 0) === (b.payDelayDays ?? 0)))
+  );
+}
+
+/** Every payday key money may point at: paydays, reserve payouts, the final settlement and past history. */
+function moneyKeys(staff: Doc<"staff">, schedule: Schedule): Set<string> {
+  const keys = new Set(schedule.paydays.map((p) => p.key));
+  for (const payout of schedule.reservePayouts) keys.add(payout.key);
+  keys.add(finalKey(staff._id));
+  keys.add(pastKey(staff._id));
+  return keys;
+}
+
+/** Enough paydays ahead to cover money recorded for far-off paydays. */
+const RELINK_UPCOMING = 60;
+
+/**
+ * Saves a change to the salary history (`write`) and then moves payments and
+ * adjustments whose payday no longer exists to the payday that now covers
+ * the same days: the one whose cycle contains the old cycle's first day, else
+ * the first one after it, else the last one. No money is lost or doubled.
+ * Returns how many entries moved.
+ */
+async function applyTerms(
+  ctx: MutationCtx,
+  staff: Doc<"staff">,
+  terms: Terms[],
+  write: () => Promise<void>,
+): Promise<number> {
+  const today = todayInIndia();
+  const input = await engineInputFor(ctx, staff, today, RELINK_UPCOMING);
+  const before = computeSchedule(input);
+  const after = computeSchedule({ ...input, terms });
+  await write();
+  const keys = moneyKeys(staff, after);
+  const oldStart = new Map(
+    before.paydays.map((p) => [p.key, p.cycleStartIndex]),
+  );
+  const target = (key: string): string | null => {
+    const start = oldStart.get(key);
+    if (start === undefined || after.paydays.length === 0) return null;
+    const found =
+      after.paydays.find(
+        (p) => p.cycleStartIndex <= start && start <= p.cycleEndIndex,
+      ) ??
+      after.paydays.find((p) => p.cycleStartIndex > start) ??
+      after.paydays.at(-1)!;
+    return found.key;
+  };
+  let moved = 0;
+  for (const p of await ctx.db
+    .query("payments")
+    .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
+    .collect()) {
+    if (keys.has(p.paydayKey)) continue;
+    const to = target(p.paydayKey);
+    if (to === null) continue;
+    await ctx.db.patch(p._id, { paydayKey: to });
+    moved += 1;
+  }
+  for (const a of await ctx.db
+    .query("adjustments")
+    .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
+    .collect()) {
+    if (keys.has(a.paydayKey)) continue;
+    const to = target(a.paydayKey);
+    if (to === null) continue;
+    await ctx.db.patch(a._id, { paydayKey: to });
+    moved += 1;
+  }
+  return moved;
+}
 
 /** Cancels a revision that hasn't started yet. */
 export const cancelRevision = adminMutation({
@@ -1292,18 +1485,14 @@ export const cancelRevision = adminMutation({
         "Only a revision that hasn't started yet can be cancelled.",
       );
     }
-    if (
-      paymentsFrom(
-        await scheduleFor(ctx, staff, today),
-        terms.effectiveFromIndex,
-      ).length > 0
-    ) {
-      throw appError(
-        "CONFLICT",
-        "Payments are already recorded for a payday after that date.",
-      );
-    }
-    await ctx.db.delete(termsId);
+    await applyTerms(
+      ctx,
+      staff,
+      all.filter((d) => d._id !== termsId).map(toTerms),
+      async () => {
+        await ctx.db.delete(termsId);
+      },
+    );
     await writeAudit(ctx, {
       organizationId: staff.organizationId,
       actorUserId: ctx.admin.userId,
@@ -1344,10 +1533,7 @@ export const setLastWorkingDay = adminMutation({
       today,
     );
     const schedule = computeSchedule(input);
-    const keys = new Set([
-      ...schedule.paydays.map((p) => p.key),
-      finalKey(staff._id),
-    ]);
+    const keys = moneyKeys(staff, schedule);
     if (input.payments.some((p) => !keys.has(p.paydayKey))) {
       throw appError(
         "CONFLICT",
@@ -1447,6 +1633,258 @@ export const restoreReserve = adminMutation({
       entityId: staffId,
       staffId,
       metadata: { previousReason: staff.reserveForfeitReason ?? null },
+    });
+    return null;
+  },
+});
+
+/** Longest extra-days range or new reserve period, in days. */
+const RESERVE_PERIOD_MAX_DAYS = 90;
+
+/** A real-date range as company days, checked to lie after the Joining Reserve. */
+function periodIndices(
+  staff: Doc<"staff">,
+  from: string,
+  to: string,
+  what: string,
+): { startIndex: number; endIndex: number } {
+  const start = check(isoDateSchema.safeParse(from));
+  const end = check(isoDateSchema.safeParse(to));
+  if (end < start)
+    throw appError("INVALID_DATE", `${what}: the end is before the start.`);
+  const startIndex = joinIndexFromRealDate(start);
+  const endIndex = indexOnOrBefore(end);
+  const earningStart = joinIndexFromRealDate(staff.joinDate) + RESERVE_DAYS;
+  if (startIndex < earningStart)
+    throw appError(
+      "INVALID_DATE",
+      `${what} must start after the Joining Reserve (from ${toRealDate(earningStart)}).`,
+    );
+  if (endIndex < startIndex)
+    throw appError("INVALID_DATE", `${what} has no working days.`);
+  if (endIndex - startIndex + 1 > RESERVE_PERIOD_MAX_DAYS)
+    throw appError(
+      "INVALID_DATE",
+      `${what} can be at most ${RESERVE_PERIOD_MAX_DAYS} days long.`,
+    );
+  return { startIndex, endIndex };
+}
+
+function overlaps(
+  a: { startIndex: number; endIndex: number },
+  b: { startIndex: number; endIndex: number },
+) {
+  return a.startIndex <= b.endIndex && b.startIndex <= a.endIndex;
+}
+
+/**
+ * Pays out the reserve held now (the Joining Reserve, if still held, and any
+ * later reserve period still held) in one payment, optionally together with
+ * extra days (a date range: those days' pay comes out of their normal
+ * payday and is paid here instead, so nothing is paid twice), and optionally
+ * starts a new reserve period (those days' pay is held back from their
+ * payday until the person leaves or it is paid out the same way).
+ */
+export const releaseReserve = adminMutation({
+  args: {
+    staffId: v.id("staff"),
+    paidOn: v.string(),
+    mode: vPaymentMode,
+    note: v.optional(v.string()),
+    /** Extra days paid with it (real dates, inclusive). */
+    extraFrom: v.optional(v.string()),
+    extraTo: v.optional(v.string()),
+    /** A new reserve period (real dates, inclusive). */
+    newReserveFrom: v.optional(v.string()),
+    newReserveTo: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const staff = await loadStaff(ctx, ctx.admin, args.staffId);
+    requireEditable(staff);
+    if (staff.lastWorkingDay !== undefined)
+      throw appError(
+        "CONFLICT",
+        "A last working day is set: the reserve is paid with the final settlement.",
+      );
+    const today = todayInIndia();
+    const paidOn = check(isoDateSchema.safeParse(args.paidOn));
+    if (paidOn > today)
+      throw appError(
+        "INVALID_DATE",
+        "The payment date can't be in the future.",
+      );
+    const note = args.note?.trim()
+      ? check(noteSchema.safeParse(args.note))
+      : undefined;
+    if ((args.extraFrom === undefined) !== (args.extraTo === undefined))
+      throw appError("INVALID_INPUT", "Give both dates for the extra days.");
+    if (
+      (args.newReserveFrom === undefined) !==
+      (args.newReserveTo === undefined)
+    )
+      throw appError("INVALID_INPUT", "Give both dates for the new reserve.");
+
+    const existing = await reservePeriodsOf(ctx, staff._id);
+    const joinIndex = joinIndexFromRealDate(staff.joinDate);
+    const taken = [
+      { startIndex: joinIndex, endIndex: joinIndex + RESERVE_DAYS - 1 },
+      ...existing,
+    ];
+    const extra =
+      args.extraFrom !== undefined
+        ? periodIndices(staff, args.extraFrom, args.extraTo!, "The extra days")
+        : null;
+    const fresh =
+      args.newReserveFrom !== undefined
+        ? periodIndices(
+            staff,
+            args.newReserveFrom,
+            args.newReserveTo!,
+            "The new reserve",
+          )
+        : null;
+    for (const [range, what] of [
+      [extra, "The extra days"],
+      [fresh, "The new reserve"],
+    ] as const) {
+      if (range && taken.some((t) => overlaps(t, range)))
+        throw appError(
+          "CONFLICT",
+          `${what} overlap a reserve that already exists.`,
+        );
+    }
+    if (extra && fresh && overlaps(extra, fresh))
+      throw appError(
+        "CONFLICT",
+        "The extra days and the new reserve can't overlap.",
+      );
+
+    const joiningHeld =
+      staff.reserveStatus === "held" && staff.reservePaidKey === undefined;
+    const heldPeriods = existing.filter(
+      (p) => p.status === "held" && p.paidKey === undefined,
+    );
+    if (!joiningHeld && heldPeriods.length === 0 && !extra && !fresh)
+      throw appError(
+        "CONFLICT",
+        "No reserve is held now. Add extra days or a new reserve period.",
+      );
+
+    const now = Date.now();
+    const key = reservePayoutKey(staff._id, now);
+    const paysSomething = joiningHeld || heldPeriods.length > 0 || !!extra;
+    if (paysSomething) {
+      if (joiningHeld)
+        await ctx.db.patch(staff._id, {
+          reserveStatus: "released",
+          reservePaidKey: key,
+        });
+      for (const p of heldPeriods)
+        await ctx.db.patch(p._id, { status: "released", paidKey: key });
+      if (extra)
+        await ctx.db.insert("reservePeriods", {
+          staffId: staff._id,
+          ...extra,
+          kind: "extra",
+          status: "released",
+          paidKey: key,
+          createdBy: ctx.admin.userId,
+          createdAt: now,
+        });
+    }
+    if (fresh)
+      await ctx.db.insert("reservePeriods", {
+        staffId: staff._id,
+        ...fresh,
+        kind: "reserve",
+        status: "held",
+        createdBy: ctx.admin.userId,
+        createdAt: now,
+      });
+
+    let amount = 0;
+    if (paysSomething) {
+      const after = await scheduleFor(
+        ctx,
+        (await ctx.db.get(staff._id))!,
+        today,
+      );
+      amount =
+        after.reservePayouts.find((p) => p.key === key)?.outstanding ?? 0;
+      if (amount > 0)
+        await ctx.db.insert("payments", {
+          staffId: staff._id,
+          paydayKey: key,
+          amount,
+          paidOn,
+          mode: args.mode,
+          note: note ?? "Reserve paid out",
+          recordedBy: ctx.admin.userId,
+          recordedAt: now,
+        });
+    }
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: "reserve.paid_out",
+      entityType: "staff",
+      entityId: staff._id,
+      staffId: staff._id,
+      metadata: {
+        amount,
+        paidOn,
+        mode: args.mode,
+        joiningReserve: joiningHeld,
+        reservePeriods: heldPeriods.map((p) => ({
+          from: toRealDate(p.startIndex),
+          to: toRealDate(p.endIndex),
+        })),
+        extraDays: extra && {
+          from: toRealDate(extra.startIndex),
+          to: toRealDate(extra.endIndex),
+        },
+        newReserve: fresh && {
+          from: toRealDate(fresh.startIndex),
+          to: toRealDate(fresh.endIndex),
+        },
+      },
+    });
+    if (amount > 0)
+      await notifyPayment(ctx, staff, {
+        amount,
+        paidOn,
+        paydayDate: null,
+        remaining: 0,
+      });
+    return { amount };
+  },
+});
+
+/** Removes a reserve period that is still held (its days go back to their normal payday). */
+export const removeReservePeriod = adminMutation({
+  args: { periodId: v.id("reservePeriods") },
+  handler: async (ctx, { periodId }) => {
+    const period = await ctx.db.get(periodId);
+    if (period === null) throw appError("NOT_FOUND");
+    const staff = await loadStaff(ctx, ctx.admin, period.staffId);
+    requireEditable(staff);
+    if (period.status !== "held" || period.paidKey !== undefined)
+      throw appError(
+        "CONFLICT",
+        "Only a reserve that is still held can be removed.",
+      );
+    await ctx.db.delete(periodId);
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: "reserve.period_removed",
+      entityType: "reservePeriods",
+      entityId: periodId,
+      staffId: staff._id,
+      metadata: {
+        from: toRealDate(period.startIndex),
+        to: toRealDate(period.endIndex),
+      },
     });
     return null;
   },

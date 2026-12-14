@@ -2,7 +2,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { addRealDays } from "./companyCalendar";
 import { payoutSummary } from "./payout";
-import { PAY_MODE_LABELS, type Payday, type Schedule } from "./payroll";
+import type { Payday, Schedule } from "./payroll";
 import { allStaff, scheduleFor } from "./staffData";
 
 /** One payday as the admin payroll screens show it (admin only: includes cycle details). */
@@ -19,7 +19,7 @@ export function paydayRow(staff: Doc<"staff">, p: Payday, today: string) {
     dueDate: p.dueDate,
     /** The latest payment against it, if any. */
     lastPaidOn: lastPaidOn(p.payments),
-    payModeLabel: PAY_MODE_LABELS[p.payMode],
+    payModeLabel: p.payModeLabel,
     cycleStartDate: p.cycleStartDate,
     cycleEndDate: p.cycleEndDate,
     isFinal: p.isFinal,

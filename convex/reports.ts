@@ -15,7 +15,6 @@ import { adminMutation, adminQuery, type AdminViewer } from "./lib/functions";
 import { isoDateSchema } from "./lib/inputRules";
 import {
   ATTENDANCE_STATUSES,
-  PAY_MODE_LABELS,
   type AttendanceStatus,
   type PaydayStatus,
 } from "./lib/payroll";
@@ -259,7 +258,7 @@ async function buildReport(
           ...who(s),
           p.dueDate,
           p.isFinal ? "Final cycle" : "Payday",
-          PAY_MODE_LABELS[p.payMode],
+          p.payModeLabel,
           p.cycleStartDate,
           p.cycleEndDate,
           p.tally.paidDays,

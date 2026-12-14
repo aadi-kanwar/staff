@@ -8,7 +8,6 @@
 import { makeFunctionReference } from "convex/server";
 import { expect, test } from "vitest";
 import { api } from "../_generated/api";
-import { dayIndex } from "../lib/companyCalendar";
 import * as staffModule from "../staff";
 import {
   createAdmin,
@@ -122,7 +121,7 @@ test("no staff query returns pay-calculation details", async () => {
   }
   await admin.as.mutation(api.people.reviseTerms, {
     staffId: b.staffId,
-    effectiveFromIndex: dayIndex(2027, 4, 1),
+    effectiveFrom: "2027-04-01",
     monthlySalary: 33_000,
     payMode: "half_16day",
   });

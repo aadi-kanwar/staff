@@ -20,6 +20,8 @@ export type AuditAction =
   | "exit.settled"
   | "reserve.forfeited"
   | "reserve.restored"
+  | "reserve.paid_out"
+  | "reserve.period_removed"
   | "organization.created"
   | "organization.renamed"
   | "property.added"

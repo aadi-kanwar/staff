@@ -191,23 +191,24 @@ describe("adjustments and payments", () => {
 });
 
 describe("salary revisions", () => {
-  test("only cycle starts are accepted; the revision applies from that cycle", async () => {
+  test("a revision may start on any day; the cycle running then is cut short", async () => {
     const t = await setupTest("2027-04-20");
     const admin = await createAdmin(t);
     const s = await createStaffMember(t, admin);
     const detail = (await admin.as.query(api.people.get, {
       staffId: s.staffId,
     }))!;
-    expect(detail.revisionOptions.map((o) => o.date).slice(0, 3)).toEqual([
-      "2027-05-02",
-      "2027-05-18",
-      "2027-06-04",
-    ]);
+    expect(detail.revisionRange).toEqual({
+      min: "2027-03-21",
+      max: "2028-04-19",
+      suggested: "2027-04-20",
+    });
+    // On or before the joining date: no.
     expect(
       await errorCode(
         admin.as.mutation(api.people.reviseTerms, {
           staffId: s.staffId,
-          effectiveFromIndex: dayIndex(2027, 5, 3),
+          effectiveFrom: "2027-03-20",
           monthlySalary: 36_000,
           payMode: "half_16day",
         }),
@@ -215,7 +216,7 @@ describe("salary revisions", () => {
     ).toBe("INVALID_DATE");
     await admin.as.mutation(api.people.reviseTerms, {
       staffId: s.staffId,
-      effectiveFromIndex: dayIndex(2027, 5, 2),
+      effectiveFrom: "2027-05-02",
       monthlySalary: 36_000,
       payMode: "half_16day",
     });
@@ -245,7 +246,7 @@ describe("salary revisions", () => {
     const s = await createStaffMember(t, admin);
     await admin.as.mutation(api.people.reviseTerms, {
       staffId: s.staffId,
-      effectiveFromIndex: dayIndex(2027, 5, 18),
+      effectiveFrom: "2027-05-18",
       monthlySalary: 30_000,
       payMode: "monthly_10th",
     });

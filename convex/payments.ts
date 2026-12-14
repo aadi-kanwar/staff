@@ -26,6 +26,8 @@ type Item = typeof vItem.type;
 function outstandingOf(schedule: Schedule, key: string): number {
   if (schedule.settlement?.key === key)
     return schedule.settlement.extrasOutstanding;
+  const payout = schedule.reservePayouts.find((p) => p.key === key);
+  if (payout !== undefined) return payout.outstanding;
   const payday = schedule.paydays.find((p) => p.key === key);
   if (payday === undefined)
     throw appError("NOT_FOUND", "That payday wasn't found.");
