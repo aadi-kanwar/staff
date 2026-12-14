@@ -8,6 +8,7 @@ export type Role = Infer<typeof vRole>;
 export const vPayMode = v.union(
   v.literal("monthly_10th"),
   v.literal("half_16day"),
+  v.literal("custom"),
 );
 
 export const vAttendanceStatus = v.union(

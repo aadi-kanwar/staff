@@ -51,7 +51,17 @@ export const toTerms = (row: Doc<"salaryTerms">): Terms => ({
   effectiveFromIndex: row.effectiveFromIndex,
   monthlySalary: row.monthlySalary,
   payMode: row.payMode,
+  ...(row.payMode === "custom"
+    ? { cycleDays: row.cycleDays, payDelayDays: row.payDelayDays ?? 0 }
+    : {}),
 });
+
+export async function reservePeriodsOf(ctx: DbCtx, staffId: Id<"staff">) {
+  return await ctx.db
+    .query("reservePeriods")
+    .withIndex("by_staff", (q) => q.eq("staffId", staffId))
+    .collect();
+}
 
 /** Everything the payroll engine needs for one person. */
 export async function engineInputFor(
@@ -60,12 +70,15 @@ export async function engineInputFor(
   today = todayInIndia(),
   upcoming?: number,
 ): Promise<EngineInput> {
-  const [terms, attendance, adjustments, payments] = await Promise.all([
-    termsOf(ctx, staff._id),
-    attendanceOf(ctx, staff._id),
-    adjustmentsOf(ctx, staff._id),
-    paymentsOf(ctx, staff._id),
-  ]);
+  const [terms, attendance, adjustments, payments, periods] = await Promise.all(
+    [
+      termsOf(ctx, staff._id),
+      attendanceOf(ctx, staff._id),
+      adjustmentsOf(ctx, staff._id),
+      paymentsOf(ctx, staff._id),
+      reservePeriodsOf(ctx, staff._id),
+    ],
+  );
   const byDate: Record<string, AttendanceStatus> = {};
   for (const row of attendance) byDate[row.date] = row.status;
   return {
@@ -93,6 +106,14 @@ export async function engineInputFor(
     attendanceFrom: staff.attendanceFrom,
     lastWorkingDay: staff.lastWorkingDay ?? null,
     reserveStatus: staff.reserveStatus,
+    joiningReservePaidKey: staff.reservePaidKey,
+    reservePeriods: periods.map((p) => ({
+      id: p._id,
+      startIndex: p.startIndex,
+      endIndex: p.endIndex,
+      status: p.status,
+      paidKey: p.paidKey,
+    })),
     upcoming,
   };
 }

@@ -22,7 +22,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { createLogin } from "./lib/accounts";
 import { writeAudit } from "./lib/audit";
-import { joinIndexFromRealDate } from "./lib/companyCalendar";
+import { indexOnOrBefore, joinIndexFromRealDate } from "./lib/companyCalendar";
 import { appError } from "./lib/errors";
 import {
   adminOrganization,
@@ -31,7 +31,7 @@ import {
   internalQuery,
   organizationProperties,
 } from "./lib/functions";
-import { computeSchedule, revisionStarts, type PayMode } from "./lib/payroll";
+import { computeSchedule, type PayMode } from "./lib/payroll";
 import { recordSettlement } from "./lib/settlement";
 import { engineInputFor, scheduleFor } from "./lib/staffData";
 import { todayInIndia } from "./lib/time";
@@ -346,10 +346,10 @@ export const populate = internalMutation({
       // A raise from the next cycle start (the date picker's first option).
       const staff = (await ctx.db.get(staffId))!;
       const input = await engineInputFor(ctx, staff, today);
-      const start = revisionStarts(
-        { joinDate: staff.joinDate, terms: input.terms, today },
-        1,
-      )[0];
+      const todayIndex = indexOnOrBefore(today);
+      const start = computeSchedule(input).paydays.find(
+        (p) => p.cycleStartIndex > todayIndex,
+      )?.cycleStartIndex;
       if (start !== undefined) {
         await ctx.db.insert("salaryTerms", {
           staffId,

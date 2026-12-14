@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
-import { dayIndex } from "../lib/companyCalendar";
 import {
   createAdmin,
   createStaffMember,
@@ -104,23 +103,20 @@ describe("editing every part of a profile", () => {
 
     await admin.as.mutation(api.people.reviseTerms, {
       staffId: s.staffId,
-      effectiveFromIndex: dayIndex(2027, 5, 2),
+      effectiveFrom: "2027-05-02",
       monthlySalary: 36_000,
       payMode: "half_16day",
     });
     const revision = (await detail()).terms[1];
-    expect(revision.startOptions.map((o) => o.date).slice(0, 2)).toEqual([
-      "2027-03-30",
-      "2027-04-16",
-    ]);
-    // Not a cycle's first day.
+    // Any day after the salary at joining.
+    expect(revision.startRange).toEqual({ min: "2027-03-21", max: null });
     expect(
       await errorCode(
         admin.as.mutation(api.people.editTerms, {
           termsId: revision.termsId,
           monthlySalary: 36_000,
           payMode: "half_16day",
-          effectiveFromIndex: dayIndex(2027, 4, 20),
+          effectiveFrom: "2027-03-20",
         }),
       ),
     ).toBe("INVALID_DATE");
@@ -128,7 +124,7 @@ describe("editing every part of a profile", () => {
       termsId: revision.termsId,
       monthlySalary: 40_000,
       payMode: "half_16day",
-      effectiveFromIndex: dayIndex(2027, 4, 16),
+      effectiveFrom: "2027-04-16",
     });
     const moved = await detail();
     expect(moved.terms[1].effectiveFromDate).toBe("2027-04-16");
@@ -147,24 +143,27 @@ describe("editing every part of a profile", () => {
     expect((await detail()).terms).toHaveLength(1);
   });
 
-  test("changing the pay mode at joining is refused if a later change would no longer start on a cycle", async () => {
+  test("changing the pay mode at joining keeps a later change on its own date", async () => {
     const { admin, s, detail } = await setup("2027-04-20");
     await admin.as.mutation(api.people.reviseTerms, {
       staffId: s.staffId,
-      effectiveFromIndex: dayIndex(2027, 5, 2),
+      effectiveFrom: "2027-05-02",
       monthlySalary: 36_000,
       payMode: "half_16day",
     });
     const join = (await detail()).terms[0];
-    expect(
-      await errorCode(
-        admin.as.mutation(api.people.editTerms, {
-          termsId: join.termsId,
-          monthlySalary: 30_000,
-          payMode: "monthly_10th",
-        }),
-      ),
-    ).toBe("INVALID_DATE");
+    await admin.as.mutation(api.people.editTerms, {
+      termsId: join.termsId,
+      monthlySalary: 30_000,
+      payMode: "monthly_10th",
+    });
+    const after = await detail();
+    expect(after.terms[1].effectiveFromDate).toBe("2027-05-02");
+    // May under monthly terms is cut short on 1 May; the 16-day cycles start on 2 May.
+    const may = after.schedule.paydays.find(
+      (p) => p.cycleStartDate === "2027-05-01",
+    )!;
+    expect([may.cycleEndDate, may.net]).toEqual(["2027-05-01", 1_000]);
   });
 });
 

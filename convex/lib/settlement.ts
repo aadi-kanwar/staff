@@ -48,6 +48,14 @@ export async function recordSettlement(
     exitedAt: now,
     reserveStatus,
   });
+  // Reserve periods still held were paid with the settlement.
+  for (const period of await ctx.db
+    .query("reservePeriods")
+    .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
+    .collect()) {
+    if (period.status === "held")
+      await ctx.db.patch(period._id, { status: "released" });
+  }
   await writeAudit(ctx, {
     organizationId: staff.organizationId,
     actorUserId: actor,

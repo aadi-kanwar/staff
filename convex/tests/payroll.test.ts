@@ -3,9 +3,7 @@ import { dayIndex, joinIndexFromRealDate } from "../lib/companyCalendar";
 import {
   computeSchedule,
   finalKey,
-  isValidRevisionStart,
   paydayKey,
-  revisionStarts,
   type AttendanceStatus,
   type EngineInput,
   type Terms,
@@ -196,16 +194,6 @@ describe("6. revision to ₹36,000 from the cycle starting 2 May", () => {
     today: "2027-04-20",
   };
 
-  test("2 May is offered as a valid cycle start; a mid-cycle date is not", () => {
-    expect(revisionStarts(base, 3)).toEqual([
-      dayIndex(2027, 5, 2),
-      dayIndex(2027, 5, 18),
-      dayIndex(2027, 6, 4),
-    ]);
-    expect(isValidRevisionStart(base, dayIndex(2027, 5, 2))).toBe(true);
-    expect(isValidRevisionStart(base, dayIndex(2027, 5, 3))).toBe(false);
-  });
-
   test("the 17 May payday pays ₹18,000 and the reserve is unchanged", () => {
     const schedule = computeSchedule(
       input({
@@ -233,12 +221,6 @@ describe("6. revision to ₹36,000 from the cycle starting 2 May", () => {
 
 describe("7. mode switch A → B after the 17 May payday", () => {
   test("the first Mode B cycle runs 18–30 May (pro-rated), paid 10 Jun", () => {
-    const base = {
-      joinDate: "2027-03-20",
-      terms: [modeA("2027-03-20")],
-      today: "2027-05-05",
-    };
-    expect(isValidRevisionStart(base, dayIndex(2027, 5, 18))).toBe(true);
     const schedule = computeSchedule(
       input({
         joinDate: "2027-03-20",

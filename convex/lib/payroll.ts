@@ -24,14 +24,62 @@ import {
   toRealDate,
 } from "./companyCalendar";
 
-export const PAY_MODES = ["monthly_10th", "half_16day"] as const;
+export const PAY_MODES = ["monthly_10th", "half_16day", "custom"] as const;
 export type PayMode = (typeof PAY_MODES)[number];
 
 /** Admin-only labels. Never shown to staff. */
 export const PAY_MODE_LABELS: Record<PayMode, string> = {
   monthly_10th: "Monthly (10th)",
   half_16day: "Half-salary (16-day)",
+  custom: "Custom cycle",
 };
+
+/** Custom cycle limits: length in days, and how many days after the cycle ends it is paid. */
+export const CUSTOM_CYCLE_MIN_DAYS = 1;
+export const CUSTOM_CYCLE_MAX_DAYS = 90;
+export const CUSTOM_PAY_DELAY_MAX_DAYS = 30;
+
+/** "Custom: every 10 days, paid 2 days after" (admin-only). */
+export function payModeLabel(terms: {
+  payMode: PayMode;
+  cycleDays?: number;
+  payDelayDays?: number;
+}): string {
+  if (terms.payMode !== "custom") return PAY_MODE_LABELS[terms.payMode];
+  const days = terms.cycleDays ?? DAYS_PER_MONTH;
+  const delay = terms.payDelayDays ?? 0;
+  const every = `every ${days} day${days === 1 ? "" : "s"}`;
+  const paid =
+    delay === 0
+      ? "paid on its last day"
+      : `paid ${delay} day${delay === 1 ? "" : "s"} after`;
+  return `Custom: ${every}, ${paid}`;
+}
+
+/** Why a custom cycle's numbers don't work, or null (also null for the other modes). */
+export function customCycleProblem(terms: {
+  payMode: PayMode;
+  cycleDays?: number;
+  payDelayDays?: number;
+}): string | null {
+  if (terms.payMode !== "custom") return null;
+  const days = terms.cycleDays;
+  const delay = terms.payDelayDays ?? 0;
+  if (
+    days === undefined ||
+    !Number.isInteger(days) ||
+    days < CUSTOM_CYCLE_MIN_DAYS ||
+    days > CUSTOM_CYCLE_MAX_DAYS
+  )
+    return `A custom cycle must be ${CUSTOM_CYCLE_MIN_DAYS} to ${CUSTOM_CYCLE_MAX_DAYS} days long.`;
+  if (
+    !Number.isInteger(delay) ||
+    delay < 0 ||
+    delay > CUSTOM_PAY_DELAY_MAX_DAYS
+  )
+    return `The payday can be 0 to ${CUSTOM_PAY_DELAY_MAX_DAYS} days after the cycle ends.`;
+  return null;
+}
 
 export const ATTENDANCE_STATUSES = [
   "present",
@@ -69,6 +117,24 @@ export type Terms = {
   effectiveFromIndex: number;
   monthlySalary: number;
   payMode: PayMode;
+  /** Custom cycle only: its length in days. */
+  cycleDays?: number;
+  /** Custom cycle only: days after the cycle's last day that it is paid (0 = on the last day). */
+  payDelayDays?: number;
+};
+
+/**
+ * A reserve period after joining: days whose pay is held back from their
+ * payday. "held" ones are paid with the final settlement; "released" ones
+ * were paid early, in one payout under `paidKey` (an "extra days" period is
+ * created already released, paid together with the reserve it came with).
+ */
+export type ReservePeriodInput = {
+  id: string;
+  startIndex: number;
+  endIndex: number;
+  status: ReserveStatus;
+  paidKey?: string;
 };
 
 export type AdjustmentInput = {
@@ -106,6 +172,10 @@ export type EngineInput = {
   /** Set when the person is leaving: the last day they work. */
   lastWorkingDay?: string | null;
   reserveStatus: ReserveStatus;
+  /** Set when the Joining Reserve was paid out early: the payout it was paid in. */
+  joiningReservePaidKey?: string;
+  /** Reserve periods after joining (see ReservePeriodInput). */
+  reservePeriods?: ReservePeriodInput[];
   /** How many paydays after today to include (default 6). Ignored once a last working day is set. */
   upcoming?: number;
 };
@@ -114,6 +184,8 @@ export type DayCounts = Record<AttendanceStatus, number> & {
   virtual: number;
   unmarked: number;
   uncounted: number;
+  /** Days of the cycle inside a reserve period: their pay is held or paid with the reserve, not here. */
+  reserved: number;
 };
 
 export type AttendanceTally = {
@@ -135,6 +207,8 @@ export type Payday = {
   cycleStartDate: string;
   cycleEndDate: string;
   payMode: PayMode;
+  /** Admin-only description of the pay mode (includes a custom cycle's length). */
+  payModeLabel: string;
   monthlySalary: number;
   /** Value of one paid day in this cycle (exact, unrounded). */
   dayRate: number;
@@ -172,6 +246,31 @@ export type Reserve = {
   status: ReserveStatus;
 };
 
+export type ReservePeriod = {
+  id: string;
+  startIndex: number;
+  endIndex: number;
+  startDate: string;
+  endDate: string;
+  tally: AttendanceTally;
+  /** Pay for its days at (monthly salary of each day) ÷ 30 (exact). */
+  exactAmount: number;
+  amount: number;
+  status: ReserveStatus;
+  paidKey: string | null;
+};
+
+/** One early reserve payout: the reserve(s) and extra days paid together under `key`. */
+export type ReservePayout = {
+  key: string;
+  includesJoining: boolean;
+  periodIds: string[];
+  amount: number;
+  paid: number;
+  outstanding: number;
+  payments: PaymentInput[];
+};
+
 export type FinalSettlement = {
   key: string;
   dueDate: string;
@@ -199,6 +298,12 @@ export type Schedule = {
   todayIndex: number;
   paydays: Payday[];
   reserve: Reserve;
+  /** Reserve periods after joining, by start date. */
+  reservePeriods: ReservePeriod[];
+  /** Reserves paid out early (each with the payments recorded against it). */
+  reservePayouts: ReservePayout[];
+  /** Reserve pay still held back (joining + later periods, not forfeited and not paid out). Rounded. */
+  heldReserve: number;
   /** Company owes now: Σ outstanding of cycle paydays due on or before today. Excludes the reserve. */
   pending: number;
   /** The first payday due after today (projected, assuming Present for the remaining days). */
@@ -214,8 +319,16 @@ export const paydayKey = (staffId: string, paydayIndex: number) =>
 export const finalKey = (staffId: string) => `${staffId}:final`;
 /** Past payments, bonuses and deductions the admin recorded for dates with no pay period: kept as history. */
 export const pastKey = (staffId: string) => `${staffId}:past`;
+/** An early reserve payout (made by `n`, any unique token). */
+export const reservePayoutKey = (staffId: string, n: string | number) =>
+  `${staffId}:reserve:${n}`;
+export const isReservePayoutKey = (staffId: string, key: string) =>
+  key.startsWith(`${staffId}:reserve:`);
 
-/** Value of one paid day: Mode A pays half the salary per 16 days, Mode B the salary per 30 days. */
+/**
+ * Value of one paid day: Mode A pays half the salary per 16 days; Mode B and
+ * custom cycles pay the salary per 30 days.
+ */
 export function dayRateFor(payMode: PayMode, monthlySalary: number): number {
   return payMode === "half_16day"
     ? monthlySalary / 2 / HALF_CYCLE_DAYS
@@ -233,6 +346,14 @@ function earningFor(
   return (monthlySalary * paidDays) / divisor;
 }
 
+/** The terms in force on company day `index` (the joining terms before any change). */
+export function termsOn(terms: Terms[], index: number): Terms {
+  const sorted = sortTerms(terms);
+  let found = sorted[0];
+  for (const t of sorted) if (t.effectiveFromIndex <= index) found = t;
+  return found;
+}
+
 export function sortTerms(terms: Terms[]): Terms[] {
   return [...terms].sort((a, b) => a.effectiveFromIndex - b.effectiveFromIndex);
 }
@@ -246,20 +367,30 @@ const emptyCounts = (): DayCounts => ({
   virtual: 0,
   unmarked: 0,
   uncounted: 0,
+  reserved: 0,
 });
 
-/** Paid days in [start, end] (company days). */
+/**
+ * Paid days in [start, end] (company days). Days for which `reserved(i)` is
+ * true are left out (counted as `reserved` only): their pay belongs to a
+ * reserve period.
+ */
 export function tallyAttendance(
   startIndex: number,
   endIndex: number,
   attendance: Record<string, AttendanceStatus>,
   today: string,
   attendanceFrom?: string,
+  reserved?: (index: number) => boolean,
 ): AttendanceTally {
   const counts = emptyCounts();
   const unmarkedDates: string[] = [];
   let paidDays = 0;
   for (let i = startIndex; i <= endIndex; i += 1) {
+    if (reserved?.(i)) {
+      counts.reserved += 1;
+      continue;
+    }
     if (isVirtual(i)) {
       counts.virtual += 1;
       paidDays += 1;
@@ -284,7 +415,22 @@ export function tallyAttendance(
     counts[status] += 1;
     paidDays += ATTENDANCE_WEIGHTS[status];
   }
-  return { days: endIndex - startIndex + 1, paidDays, counts, unmarkedDates };
+  return {
+    days: endIndex - startIndex + 1 - counts.reserved,
+    paidDays,
+    counts,
+    unmarkedDates,
+  };
+}
+
+/** Paid weight of one company day (virtual and unmarked days count as present). */
+function dayWeight(
+  index: number,
+  attendance: Record<string, AttendanceStatus>,
+): number {
+  if (isVirtual(index)) return 1;
+  const status = attendance[toRealDate(index)];
+  return status === undefined ? 1 : ATTENDANCE_WEIGHTS[status];
 }
 
 type Cycle = {
@@ -292,17 +438,21 @@ type Cycle = {
   endIndex: number;
   paydayIndex: number;
   dueIndex: number;
-  payMode: PayMode;
-  monthlySalary: number;
+  terms: Terms;
   isFinal: boolean;
 };
 
 /**
  * The cycles of a schedule. Each salary-terms row starts a segment at its
- * effective date (never before earning starts at join + 10):
+ * effective date (never before earning starts at join + 10). A segment may
+ * start on any day: the cycle running under the earlier terms is cut short
+ * the day before (paid, pro-rated, on its usual payday) and the new terms'
+ * cycles start fresh from that day.
  *  - Mode A: 16-day cycles from the segment start, each paid on its 16th (last) day.
  *  - Mode B: from the segment start to the 30th (the first one pro-rated),
  *    then whole company months, each paid on the 10th of the next month.
+ *  - Custom: cycles of `cycleDays` from the segment start, each paid
+ *    `payDelayDays` after its last day.
  * A last working day cuts the cycle it falls in short; that cycle and every
  * later-dated payday fall due the day after the last working day.
  */
@@ -331,11 +481,17 @@ function buildCycles(
       const naturalEnd =
         term.payMode === "half_16day"
           ? start + HALF_CYCLE_DAYS - 1
-          : monthEnd(start);
+          : term.payMode === "custom"
+            ? start + (term.cycleDays ?? DAYS_PER_MONTH) - 1
+            : monthEnd(start);
       const end = Math.min(naturalEnd, segEnd);
       // Mode A is paid on the cycle's 16th (last) day itself.
       const paydayIndex =
-        term.payMode === "half_16day" ? naturalEnd : tenthOfNextMonth(start);
+        term.payMode === "half_16day"
+          ? naturalEnd
+          : term.payMode === "custom"
+            ? naturalEnd + (term.payDelayDays ?? 0)
+            : tenthOfNextMonth(start);
       const isFinal = lastIndex !== null && end === lastIndex;
       const dueIndex =
         lastIndex !== null ? Math.min(paydayIndex, lastIndex + 1) : paydayIndex;
@@ -344,8 +500,7 @@ function buildCycles(
         endIndex: end,
         paydayIndex,
         dueIndex,
-        payMode: term.payMode,
-        monthlySalary: term.monthlySalary,
+        terms: term,
         isFinal,
       });
       if (dueIndex > todayIndex) future += 1;
@@ -446,26 +601,29 @@ export function computeSchedule(input: EngineInput): Schedule {
 
   const adjustmentsByKey = groupBy(input.adjustments, (a) => a.paydayKey);
   const paymentsByKey = groupBy(input.payments, (p) => p.paydayKey);
+  const periods = [...(input.reservePeriods ?? [])].sort(
+    (a, b) => a.startIndex - b.startIndex,
+  );
+  const inReservePeriod = (i: number) =>
+    periods.some((p) => p.startIndex <= i && i <= p.endIndex);
 
+  const usedKeys = new Set<string>();
   const paydays: Payday[] = cycles.map((cycle) => {
-    const key = paydayKey(input.staffId, cycle.paydayIndex);
+    const { payMode, monthlySalary } = cycle.terms;
+    // Two cycles paid on the same day (a change mid-cycle) keep separate keys.
+    let key = paydayKey(input.staffId, cycle.paydayIndex);
+    if (usedKeys.has(key)) key = `${key}:${cycle.startIndex}`;
+    usedKeys.add(key);
     const tally = tallyAttendance(
       cycle.startIndex,
       cycle.endIndex,
       input.attendance,
       input.today,
       input.attendanceFrom,
+      inReservePeriod,
     );
-    const fullEarning = earningFor(
-      cycle.payMode,
-      cycle.monthlySalary,
-      tally.days,
-    );
-    const earning = earningFor(
-      cycle.payMode,
-      cycle.monthlySalary,
-      tally.paidDays,
-    );
+    const fullEarning = earningFor(payMode, monthlySalary, tally.days);
+    const earning = earningFor(payMode, monthlySalary, tally.paidDays);
     const adjustments = adjustmentsByKey.get(key) ?? [];
     const payments = paymentsByKey.get(key) ?? [];
     const bonus = sumOf(
@@ -491,21 +649,18 @@ export function computeSchedule(input: EngineInput): Schedule {
       cycleEndIndex: cycle.endIndex,
       cycleStartDate: toRealDate(cycle.startIndex),
       cycleEndDate: toRealDate(cycle.endIndex),
-      payMode: cycle.payMode,
-      monthlySalary: cycle.monthlySalary,
-      dayRate: dayRateFor(cycle.payMode, cycle.monthlySalary),
+      payMode,
+      payModeLabel: payModeLabel(cycle.terms),
+      monthlySalary,
+      dayRate: dayRateFor(payMode, monthlySalary),
       isFinal: cycle.isFinal,
       tally,
       fullEarning,
       earning,
-      absentDeduction: earningFor(
-        cycle.payMode,
-        cycle.monthlySalary,
-        tally.counts.absent,
-      ),
+      absentDeduction: earningFor(payMode, monthlySalary, tally.counts.absent),
       halfDayDeduction: earningFor(
-        cycle.payMode,
-        cycle.monthlySalary,
+        payMode,
+        monthlySalary,
         tally.counts.half_day * 0.5,
       ),
       bonus,
@@ -520,14 +675,92 @@ export function computeSchedule(input: EngineInput): Schedule {
     };
   });
 
-  const keys = new Set(paydays.map((p) => p.key));
+  const reserve = computeReserve(input);
+  const reservePeriods: ReservePeriod[] = periods.map((p) => {
+    const tally = tallyAttendance(
+      p.startIndex,
+      p.endIndex,
+      input.attendance,
+      input.today,
+      input.attendanceFrom,
+    );
+    // Each day at the salary in force that day, ÷ 30.
+    let exactAmount = 0;
+    for (let i = p.startIndex; i <= p.endIndex; i += 1) {
+      const t = termsOn(input.terms, i);
+      exactAmount +=
+        (dayWeight(i, input.attendance) * t.monthlySalary) / DAYS_PER_MONTH;
+    }
+    return {
+      id: p.id,
+      startIndex: p.startIndex,
+      endIndex: p.endIndex,
+      startDate: toRealDate(p.startIndex),
+      endDate: toRealDate(p.endIndex),
+      tally,
+      exactAmount,
+      amount: Math.round(exactAmount),
+      status: p.status,
+      paidKey: p.paidKey ?? null,
+    };
+  });
+  const joiningPaidKey = input.joiningReservePaidKey;
+  const payoutKeys = [
+    ...new Set([
+      ...(joiningPaidKey ? [joiningPaidKey] : []),
+      ...reservePeriods.flatMap((p) => (p.paidKey ? [p.paidKey] : [])),
+    ]),
+  ];
+  const reservePayouts: ReservePayout[] = payoutKeys.map((key) => {
+    const includesJoining = joiningPaidKey === key;
+    const inPayout = reservePeriods.filter((p) => p.paidKey === key);
+    const amount = Math.round(
+      (includesJoining ? reserve.exactAmount : 0) +
+        sumOf(inPayout, (p) => p.exactAmount),
+    );
+    const payments = paymentsByKey.get(key) ?? [];
+    const paid = sumOf(payments, (p) => p.amount);
+    return {
+      key,
+      includesJoining,
+      periodIds: inPayout.map((p) => p.id),
+      amount,
+      paid,
+      outstanding: amount - paid,
+      payments,
+    };
+  });
+  // Owed with the final settlement: not forfeited and not paid out early
+  // (after the settlement the status reads "released", still included).
+  const joiningHeldExact =
+    input.reserveStatus !== "forfeited" && !joiningPaidKey
+      ? reserve.exactAmount
+      : 0;
+  const periodsHeldExact = sumOf(
+    reservePeriods.filter((p) => p.status !== "forfeited" && !p.paidKey),
+    (p) => p.exactAmount,
+  );
+  // Still held back right now.
+  const heldReserve = Math.round(
+    (input.reserveStatus === "held" && !joiningPaidKey
+      ? reserve.exactAmount
+      : 0) +
+      sumOf(
+        reservePeriods.filter((p) => p.status === "held"),
+        (p) => p.exactAmount,
+      ),
+  );
+
+  const keys = new Set([
+    ...paydays.map((p) => p.key),
+    ...reservePayouts.map((p) => p.key),
+  ]);
   const fKey = finalKey(input.staffId);
   // Past entries for dates with no pay period (pastKey) are history only.
   const past = pastKey(input.staffId);
   const unsettledAdjustments = input.adjustments.filter(
     (a) => !keys.has(a.paydayKey) && a.paydayKey !== past,
   );
-  const reserve = computeReserve(input);
   const pending = sumOf(
     paydays.filter((p) => p.dueDate <= input.today),
     (p) => p.outstanding,
@@ -536,8 +769,11 @@ export function computeSchedule(input: EngineInput): Schedule {
 
   let settlement: FinalSettlement | null = null;
   if (lastIndex !== null && input.lastWorkingDay) {
-    const reserveIncluded = input.reserveStatus !== "forfeited";
-    const reserveExact = reserveIncluded ? reserve.exactAmount : 0;
+    const reserveIncluded =
+      input.reserveStatus !== "forfeited" && !joiningPaidKey;
+    // The Joining Reserve (unless forfeited or already paid out) and every
+    // later reserve period still held.
+    const reserveExact = joiningHeldExact + periodsHeldExact;
     const unsettledTotal = adjustmentEffect(unsettledAdjustments);
     const extrasNet = Math.round(reserveExact + unsettledTotal);
     const payments = paymentsByKey.get(fKey) ?? [];
@@ -548,8 +784,8 @@ export function computeSchedule(input: EngineInput): Schedule {
       key: fKey,
       dueDate: toRealDate(lastIndex + 1),
       lastWorkingDay: input.lastWorkingDay,
-      reserveAmount: reserveIncluded ? reserve.amount : 0,
-      reserveIncluded,
+      reserveAmount: Math.round(reserveExact),
+      reserveIncluded: reserveIncluded || periodsHeldExact > 0,
       unsettledAdjustments,
       unsettledTotal,
       extrasNet,
@@ -568,6 +804,9 @@ export function computeSchedule(input: EngineInput): Schedule {
     todayIndex,
     paydays,
     reserve,
+    reservePeriods,
+    reservePayouts,
+    heldReserve,
     pending,
     next,
     unsettledAdjustments,
@@ -576,89 +815,26 @@ export function computeSchedule(input: EngineInput): Schedule {
 }
 
 /**
- * The dates a salary revision or mode change may take effect: the first
- * day of a cycle (for Mode A, the day after a payday; for Mode B, the 1st of a month),
- * from today on and after the latest terms. Returns company-day indices.
- */
-export function revisionStarts(
-  input: Pick<EngineInput, "joinDate" | "terms" | "today">,
-  count = 6,
-): number[] {
-  const joinIndex = joinIndexFromRealDate(input.joinDate);
-  const earningStartIndex = addDays(joinIndex, RESERVE_DAYS);
-  const todayIndex = indexOnOrBefore(input.today);
-  const latest = sortTerms(input.terms).at(-1)!;
-  const cycles = buildCycles(
-    input.terms,
-    earningStartIndex,
-    null,
-    todayIndex,
-    count + 2,
-  );
-  const starts = cycles.map((c) => c.startIndex);
-  // The cycle after the last generated one also starts on its payday / next month.
-  const last = cycles.at(-1);
-  if (last) starts.push(last.endIndex + 1);
-  return [...new Set(starts)]
-    .filter((s) => s >= todayIndex && s > latest.effectiveFromIndex)
-    .slice(0, count);
-}
-
-/** True when `index` is a valid start for new terms (see revisionStarts). */
-export function isValidRevisionStart(
-  input: Pick<EngineInput, "joinDate" | "terms" | "today">,
-  index: number,
-): boolean {
-  return revisionStarts(input, 60).includes(index);
-}
-
-/** Converts a real date to a company day for comparisons; null for the 31st. */
-export { fromRealDate };
-
-/**
- * Cycle first days available to terms that follow `earlier` (sorted), from
- * after the last of them, past or future: the dates a revision may start on
- * when it is being corrected. At most `count`, and before `before` if given.
- */
-export function cycleStartsAfter(
-  joinDate: string,
-  earlier: Terms[],
-  before: number | null,
-  count = 24,
-): number[] {
-  const sorted = sortTerms(earlier);
-  const earningStartIndex = addDays(
-    joinIndexFromRealDate(joinDate),
-    RESERVE_DAYS,
-  );
-  const after = sorted.at(-1)!.effectiveFromIndex;
-  // Generate cycles until `count` of them start after `after`.
-  const cycles = buildCycles(sorted, earningStartIndex, null, after, count + 1);
-  const starts = cycles.map((c) => c.startIndex);
-  const last = cycles.at(-1);
-  if (last) starts.push(last.endIndex + 1);
-  return [...new Set(starts)]
-    .filter((s) => s > after && (before === null || s < before))
-    .slice(0, count);
-}
-
-/**
  * Why a full salary history wouldn't hold, or null: the first row must start
- * on the joining date, and each later one on a cycle's first day under the
- * rows before it, in order.
+ * on the joining date, later ones on any later day (each after the one
+ * before), and custom cycles need valid numbers.
  */
 export function termsProblem(joinDate: string, terms: Terms[]): string | null {
   const sorted = sortTerms(terms);
   if (sorted.length === 0) return "There must be a salary at joining.";
   if (sorted[0].effectiveFromIndex !== joinIndexFromRealDate(joinDate))
     return "The first salary must start on the joining date.";
-  for (let j = 1; j < sorted.length; j += 1) {
-    if (sorted[j].effectiveFromIndex === sorted[j - 1].effectiveFromIndex)
+  for (let j = 0; j < sorted.length; j += 1) {
+    if (
+      j > 0 &&
+      sorted[j].effectiveFromIndex === sorted[j - 1].effectiveFromIndex
+    )
       return "Two salary changes can't start on the same day.";
-    const starts = cycleStartsAfter(joinDate, sorted.slice(0, j), null, 400);
-    if (!starts.includes(sorted[j].effectiveFromIndex)) {
-      return `The change from ${toRealDate(sorted[j].effectiveFromIndex)} no longer starts on the first day of a pay cycle.`;
-    }
+    const custom = customCycleProblem(sorted[j]);
+    if (custom) return custom;
   }
   return null;
 }
+
+/** Converts a real date to a company day for comparisons; null for the 31st. */
+export { fromRealDate };

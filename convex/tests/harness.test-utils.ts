@@ -88,7 +88,9 @@ type NewStaff = Partial<{
   department: string;
   joinDate: string;
   monthlySalary: number;
-  payMode: "monthly_10th" | "half_16day";
+  payMode: "monthly_10th" | "half_16day" | "custom";
+  cycleDays: number;
+  payDelayDays: number;
   paidUpToIndex: number;
   reserveStatus: "held" | "released" | "forfeited";
   opening: {
@@ -114,6 +116,8 @@ export async function createStaffMember(
     joinDate: details.joinDate ?? "2027-03-20",
     monthlySalary: details.monthlySalary ?? 30_000,
     payMode: details.payMode ?? "half_16day",
+    cycleDays: details.cycleDays,
+    payDelayDays: details.payDelayDays,
     paidUpToIndex: details.paidUpToIndex,
     reserveStatus: details.reserveStatus ?? "held",
     opening: details.opening,
