@@ -158,6 +158,20 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_staff", ["staffId"]),
 
+  // An admin's change to one payday (by key): the date it is paid on and/or a
+  // fixed amount to pay instead of the calculated one. One per payday.
+  paydayOverrides: defineTable({
+    staffId: v.id("staff"),
+    paydayKey: v.string(),
+    dueDate: v.optional(v.string()),
+    amount: v.optional(v.number()), // whole rupees, ≥ 0
+    note: v.optional(v.string()),
+    updatedBy: v.optional(v.id("users")),
+    updatedAt: v.number(),
+  })
+    .index("by_staff", ["staffId"])
+    .index("by_payday", ["paydayKey"]),
+
   // Current mark only. One per staff + date.
   attendance: defineTable({
     staffId: v.id("staff"),

@@ -2,7 +2,7 @@
 
 import { useMutation } from "convex/react";
 import type { Id } from "@convex/_generated/dataModel";
-import { HandCoins, History, Plus } from "lucide-react";
+import { HandCoins, History, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 import { api } from "@convex/_generated/api";
 import { Banner } from "@/components/ui/banner";
@@ -24,6 +24,19 @@ import { formatDay, formatINR, todayIn } from "@/lib/format";
 import { PAYMENT_MODE_LABEL } from "@/lib/labels";
 
 type Mode = "cash" | "upi" | "bank";
+
+/** A past payment record as the staff record lists it. */
+type PastRecord = {
+  recordId: Id<"pastRecords">;
+  from: string;
+  to: string;
+  salary: number;
+  bonus: number;
+  deduction: number;
+  paidOn: string | null;
+  mode: Mode | "opening" | null;
+  note: string | null;
+};
 
 export function PaymentModeSelect({
   id,
@@ -352,11 +365,15 @@ export function AddAdjustmentDialog({
 export function PastPaymentDialog({
   staffId,
   name,
+  record,
 }: {
   staffId: Id<"staff">;
   name: string;
+  /** Given: edit this record instead of adding one. */
+  record?: PastRecord;
 }) {
   const add = useMutation(api.pastRecords.add);
+  const update = useMutation(api.pastRecords.update);
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -377,24 +394,35 @@ export function PastPaymentDialog({
       onOpenChange={(next) => {
         setOpen(next);
         if (next) {
-          setFrom("");
-          setTo("");
-          setSalary("");
-          setBonus("");
-          setDeduction("");
-          setPaidOn("");
-          setNote("");
+          const amount = (n: number | undefined) => (n ? String(n) : "");
+          setFrom(record?.from ?? "");
+          setTo(record?.to ?? "");
+          setSalary(amount(record?.salary));
+          setBonus(amount(record?.bonus));
+          setDeduction(amount(record?.deduction));
+          setPaidOn(record?.paidOn ?? "");
+          setMode(
+            record?.mode && record.mode !== "opening" ? record.mode : "cash",
+          );
+          setNote(record?.note ?? "");
         }
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="secondary">
-          <Icon icon={History} />
-          Record a past payment
-        </Button>
+        {record ? (
+          <Button variant="ghost">
+            <Icon icon={Pencil} />
+            Edit
+          </Button>
+        ) : (
+          <Button variant="secondary">
+            <Icon icon={History} />
+            Record a past payment
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent
-        title={`Past payment to ${name}`}
+        title={`${record ? "Edit past payment" : "Past payment"} to ${name}`}
         description="For the record only: it shows on the calendars and in the payment history, but doesn't change what's owed or the ledger."
       >
         <form
@@ -403,8 +431,7 @@ export function PastPaymentDialog({
             e.preventDefault();
             setBusy(true);
             try {
-              await add({
-                staffId,
+              const fields = {
                 from,
                 to,
                 salary: n(salary),
@@ -413,8 +440,13 @@ export function PastPaymentDialog({
                 paidOn: paidOn || undefined,
                 mode: paidOn ? mode : undefined,
                 note: note.trim() || undefined,
-              });
-              toast.success("Past payment recorded.");
+              };
+              if (record)
+                await update({ recordId: record.recordId, ...fields });
+              else await add({ staffId, ...fields });
+              toast.success(
+                record ? "Past payment saved." : "Past payment recorded.",
+              );
               setOpen(false);
             } catch (error) {
               toast.error(friendlyError(error));

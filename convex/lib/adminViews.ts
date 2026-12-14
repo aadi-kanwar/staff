@@ -10,6 +10,8 @@ export function paydayRow(staff: Doc<"staff">, p: Payday, today: string) {
   return {
     kind: "payday" as const,
     staffId: staff._id,
+    /** Still works here: their paydays can be changed. */
+    editable: staff.status === "active",
     name: staff.name,
     department: staff.department,
     propertyId: staff.propertyId,
@@ -35,6 +37,11 @@ export function paydayRow(staff: Doc<"staff">, p: Payday, today: string) {
     deduction: p.deduction,
     advance: p.advance,
     net: p.net,
+    /** Before any admin change to the payday. */
+    computedNet: p.computedNet,
+    computedDueDate: p.computedDueDate,
+    /** The admin's change to this payday (date and/or fixed amount), if any. */
+    override: p.override,
     paid: p.paid,
     outstanding: p.outstanding,
     status: p.status,

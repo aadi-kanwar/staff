@@ -13,6 +13,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { PHONE_PASSWORD_PROVIDER } from "./auth";
 import { createLogin, temporaryPassword } from "./lib/accounts";
 import { writeAudit } from "./lib/audit";
+import { withMoneyCheck } from "./lib/moneyGuard";
 import {
   addRealDays,
   indexOnOrBefore,
@@ -56,6 +57,7 @@ import {
   allStaff,
   engineInputFor,
   loadStaff,
+  overridesOf,
   reservePeriodsOf,
   scheduleFor,
   termsOf,
@@ -309,16 +311,39 @@ export const get = adminQuery({
           (a, b) =>
             b.paidOn.localeCompare(a.paidOn) || b.recordedAt - a.recordedAt,
         ),
-      /** Paydays an adjustment can settle against: not yet fully paid. */
+      /** Paydays an adjustment can settle against: any payday (paid ones too) or the final settlement. */
       adjustmentTargets: [
-        ...schedule.paydays
-          .filter((p) => p.status !== "paid")
-          .map((p) => ({
-            key: p.key,
-            date: p.dueDate,
-            status: p.status,
-            label: p.isFinal ? "Final cycle" : null,
-          })),
+        ...schedule.paydays.map((p) => ({
+          key: p.key,
+          date: p.dueDate,
+          status: p.status,
+          label: p.isFinal ? "Final cycle" : null,
+        })),
+        ...(schedule.settlement
+          ? [
+              {
+                key: schedule.settlement.key,
+                date: schedule.settlement.dueDate,
+                status: "due",
+                label: "Final settlement",
+              },
+            ]
+          : []),
+      ],
+      /** What a payment can count towards: any payday, a reserve payout, or the final settlement. */
+      paymentTargets: [
+        ...schedule.paydays.map((p) => ({
+          key: p.key,
+          date: p.dueDate,
+          status: p.status,
+          label: p.isFinal ? "Final cycle" : null,
+        })),
+        ...schedule.reservePayouts.map((p) => ({
+          key: p.key,
+          date: p.payments[0]?.paidOn ?? today,
+          status: p.outstanding <= 0 ? "paid" : "due",
+          label: "Reserve payout",
+        })),
         ...(schedule.settlement
           ? [
               {
@@ -1080,6 +1105,7 @@ export const deleteStaff = adminMutation({
         .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
         .collect(),
       reservePeriods: await reservePeriodsOf(ctx, staff._id),
+      paydayOverrides: await overridesOf(ctx, staff._id),
     };
     for (const list of Object.values(rows))
       for (const doc of list) await ctx.db.delete(doc._id);
@@ -1461,6 +1487,10 @@ async function applyTerms(
     await ctx.db.patch(a._id, { paydayKey: to });
     moved += 1;
   }
+  // A payday change (date or fixed amount) belongs to that exact payday:
+  // if the payday is gone, so is the change (kept in the audit log).
+  for (const o of await overridesOf(ctx, staff._id))
+    if (!keys.has(o.paydayKey)) await ctx.db.delete(o._id);
   return moved;
 }
 
@@ -1884,6 +1914,51 @@ export const removeReservePeriod = adminMutation({
       metadata: {
         from: toRealDate(period.startIndex),
         to: toRealDate(period.endIndex),
+      },
+    });
+    return null;
+  },
+});
+
+/**
+ * Changes the dates of a reserve period, held or already paid out (a paid-out
+ * period changes what its payout owes). The days that leave or join it go
+ * back to, or come out of, their normal payday. Refused if it would overlap
+ * another reserve, or leave more paid on a payday than it owes.
+ */
+export const updateReservePeriod = adminMutation({
+  args: { periodId: v.id("reservePeriods"), from: v.string(), to: v.string() },
+  handler: async (ctx, args) => {
+    const period = await ctx.db.get(args.periodId);
+    if (period === null) throw appError("NOT_FOUND");
+    const staff = await loadStaff(ctx, ctx.admin, period.staffId);
+    requireEditable(staff);
+    const what = period.kind === "extra" ? "The extra days" : "The reserve";
+    const range = periodIndices(staff, args.from, args.to, what);
+    const others = (await reservePeriodsOf(ctx, staff._id)).filter(
+      (p) => p._id !== period._id,
+    );
+    if (others.some((p) => overlaps(p, range)))
+      throw appError("CONFLICT", `${what} would overlap another reserve.`);
+    await withMoneyCheck(ctx, staff, () => ctx.db.patch(period._id, range));
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: "reserve.period_updated",
+      entityType: "reservePeriods",
+      entityId: period._id,
+      staffId: staff._id,
+      metadata: {
+        kind: period.kind,
+        status: period.status,
+        before: {
+          from: toRealDate(period.startIndex),
+          to: toRealDate(period.endIndex),
+        },
+        after: {
+          from: toRealDate(range.startIndex),
+          to: toRealDate(range.endIndex),
+        },
       },
     });
     return null;

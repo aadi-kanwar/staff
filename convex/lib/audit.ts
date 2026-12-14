@@ -13,8 +13,12 @@ export type AuditAction =
   | "salary.revision_cancelled"
   | "payment.recorded"
   | "payment.removed"
+  | "payment.updated"
+  | "payday.changed"
+  | "payday.change_cleared"
   | "adjustment.added"
   | "adjustment.removed"
+  | "adjustment.updated"
   | "exit.last_day_set"
   | "exit.cancelled"
   | "exit.settled"
@@ -22,6 +26,7 @@ export type AuditAction =
   | "reserve.restored"
   | "reserve.paid_out"
   | "reserve.period_removed"
+  | "reserve.period_updated"
   | "organization.created"
   | "organization.renamed"
   | "property.added"
@@ -44,6 +49,7 @@ export type AuditAction =
   | "staff.payout_rejected"
   | "past_record.added"
   | "past_record.removed"
+  | "past_record.updated"
   | "migration.past_entries_converted";
 
 /**
