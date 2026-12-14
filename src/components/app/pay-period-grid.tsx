@@ -112,13 +112,14 @@ export type PastRecordMark = { from: string; to: string; total: number };
  * A month calendar of pay periods, used on the staff Home and on each staff
  * member's Paydays tab. Each period is one band: green and struck through
  * when paid, red when pending, blue for the one running now (or next),
- * dashed later; grey for the Joining Reserve. ₹ marks paydays, A / ½ absent
+ * dashed later; grey for reserve days (the Joining Reserve and any later
+ * reserve, including days paid early with it). ₹ marks paydays, A / ½ absent
  * and half days. Tapping a day selects its period (or "reserve"); when the
  * selection changes from outside, the calendar turns to that period's month.
  */
 export function PayPeriodGrid({
   periods,
-  reserve,
+  reserves,
   settlementDate,
   absences,
   today,
@@ -130,7 +131,8 @@ export function PayPeriodGrid({
   /** Past payment records: their days are outlined (and shaded where there's no pay period). */
   pastRecords?: PastRecordMark[];
   periods: CalendarPeriod[];
-  reserve: { from: string; to: string };
+  /** Blocks of reserve days; the first is the Joining Reserve. They take precedence over pay periods. */
+  reserves: { from: string; to: string }[];
   settlementDate: string | null;
   absences: { date: string; kind: AbsenceKind }[];
   today: string;
@@ -152,7 +154,7 @@ export function PayPeriodGrid({
   const lastDate = periods.at(-1)?.to ?? today;
   // Up to 2 months before joining (earlier still if a past record goes back further).
   const firstMonth = [
-    addMonths(reserve.from.slice(0, 7), -2),
+    addMonths(reserves[0].from.slice(0, 7), -2),
     ...pastRecords.map((r) => r.from.slice(0, 7)),
   ].sort()[0];
   const lastMonth = (lastDate > today ? lastDate : today).slice(0, 7);
@@ -170,15 +172,16 @@ export function PayPeriodGrid({
 
   const cellOf = useMemo(() => {
     return (date: string): Cell => {
+      // Reserve days are held (or were paid early), not part of their pay period.
+      if (reserves.some((r) => date >= r.from && date <= r.to))
+        return { kind: "reserve" };
       const period = periods.find((p) => date >= p.from && date <= p.to);
       if (period) return { kind: "period", period, highlight: period === next };
       const records = pastRecords.filter((r) => date >= r.from && date <= r.to);
       if (records.length > 0) return { kind: "past", records };
-      if (date >= reserve.from && date <= reserve.to)
-        return { kind: "reserve" };
       return { kind: "none" };
     };
-  }, [periods, reserve, next, pastRecords]);
+  }, [periods, reserves, next, pastRecords]);
   const recordsOn = (date: string) =>
     pastRecords.filter((r) => date >= r.from && date <= r.to);
 
@@ -264,7 +267,7 @@ export function PayPeriodGrid({
               cell.kind === "past"
                 ? `${formatDay(date, "d MMM")}`
                 : cell.kind === "reserve"
-                  ? `${formatDay(date, "d MMM")}: Joining Reserve`
+                  ? `${formatDay(date, "d MMM")}: reserve`
                   : cell.kind === "period"
                     ? `${formatDay(date, "d MMM")}: pay period ${formatDay(cell.period.from, "d MMM")} to ${formatDay(cell.period.to, "d MMM")}, ${PERIOD_STATE_TEXT[cell.period.state]}`
                     : formatDay(date, "d MMM");
@@ -371,7 +374,7 @@ export function PayPeriodGrid({
             {next?.state === "current" ? "This period" : "Next period"}
           </Legend>
           <Legend className={PERIOD_TONE.upcoming}>Later</Legend>
-          <Legend className={PERIOD_TONE.reserve}>Joining Reserve</Legend>
+          <Legend className={PERIOD_TONE.reserve}>Reserve</Legend>
           {pastRecords.length > 0 ? (
             <li className="flex items-center gap-1.5">
               <span

@@ -104,7 +104,10 @@ function settlementView(schedule: Schedule, today: string) {
   const s = schedule.settlement!;
   const lines: Line[] = [];
   if (s.reserveIncluded)
-    lines.push({ label: "Joining Reserve", amount: s.reserveAmount });
+    lines.push({
+      label: hasLaterReserves(schedule) ? "Reserve" : "Joining Reserve",
+      amount: s.reserveAmount,
+    });
   lines.push(...adjustmentLines(s.unsettledAdjustments));
   const status: StaffStatusLabel =
     s.extrasOutstanding <= 0
@@ -127,14 +130,108 @@ function settlementView(schedule: Schedule, today: string) {
   };
 }
 
+/** True once the reserve is more than the Joining Reserve (paid out early, or a later reserve held). */
+function hasLaterReserves(schedule: Schedule) {
+  return (
+    schedule.reservePeriods.length > 0 || schedule.reservePayouts.length > 0
+  );
+}
+
+/**
+ * The reserve as staff see it: everything held for them now, or (once
+ * nothing is held) what was paid to them, plus the days it covers and any
+ * early payouts. Dates and totals only, never a per-day value.
+ */
 function reserveView(schedule: Schedule, forfeitReason: string | undefined) {
+  const joining = schedule.reserve;
+  const later = hasLaterReserves(schedule);
+  const periods = schedule.reservePeriods;
+  const paidOut = schedule.reservePayouts
+    .filter((p) => p.paid > 0)
+    .map((p) => ({
+      paidOn: [...p.payments].sort((a, b) =>
+        a.paidOn.localeCompare(b.paidOn),
+      )[0].paidOn,
+      amount: p.paid,
+    }));
+  let status: Schedule["reserve"]["status"];
+  let amount: number;
+  if (schedule.heldReserve > 0) {
+    status = "held";
+    amount = schedule.heldReserve;
+  } else if (
+    joining.status === "released" ||
+    periods.some((p) => p.status === "released")
+  ) {
+    status = "released";
+    amount =
+      (joining.status === "released" ? joining.amount : 0) +
+      periods
+        .filter((p) => p.status === "released")
+        .reduce((a, p) => a + p.amount, 0);
+  } else {
+    status = joining.status;
+    amount = joining.status === "forfeited" ? 0 : joining.amount;
+  }
   return {
-    label: "Joining Reserve (paid when you leave)",
-    amount:
-      schedule.reserve.status === "forfeited" ? 0 : schedule.reserve.amount,
-    status: schedule.reserve.status,
+    label: later
+      ? status === "held"
+        ? "Reserve kept for you (paid when you leave)"
+        : "Reserve"
+      : "Joining Reserve (paid when you leave)",
+    amount,
+    status,
     note:
-      schedule.reserve.status === "forfeited" ? (forfeitReason ?? null) : null,
+      status === "forfeited" && joining.status === "forfeited"
+        ? (forfeitReason ?? null)
+        : null,
+    /** Every block of reserve days: the Joining Reserve, later reserves, and extra days paid early. */
+    blocks: [
+      {
+        from: joining.startDate,
+        to: joining.endDate,
+        kind: "joining" as const,
+        status: joining.status,
+      },
+      ...periods.map((p) => ({
+        from: p.startDate,
+        to: p.endDate,
+        kind: "later" as const,
+        status: p.status,
+      })),
+    ],
+    /** Reserve paid out early, before leaving. */
+    paidOut,
+  };
+}
+
+/** An early reserve payout as a payments row. */
+function reservePayoutView(
+  payout: Schedule["reservePayouts"][number],
+  n: number,
+) {
+  const payments = paymentRows(payout.payments);
+  return {
+    id: `reserve-payout-${n}`,
+    title: "Reserve paid out",
+    date: payments[0]?.paidOn ?? "",
+    amount: payout.amount,
+    paid: payout.paid,
+    remaining: Math.max(payout.outstanding, 0),
+    status: (payout.outstanding <= 0
+      ? "paid"
+      : payout.paid > 0
+        ? "partially_paid"
+        : "due") as StaffStatusLabel,
+    lines: [
+      {
+        label: payout.includesJoining
+          ? "Joining Reserve and other reserve days"
+          : "Reserve days",
+        amount: payout.amount,
+      },
+    ],
+    payments,
   };
 }
 
@@ -242,6 +339,11 @@ export const payments = staffQuery({
       (p) => p.dueDate <= today || p === schedule.next,
     );
     const rows = shown.map((p, i) => paydayView(p, i + 1));
+    rows.push(
+      ...schedule.reservePayouts
+        .filter((p) => p.payments.length > 0)
+        .map((p, i) => reservePayoutView(p, i + 1)),
+    );
     if (schedule.settlement) rows.push(settlementView(schedule, today));
     const owed = (r: (typeof rows)[number]) =>
       r.date <= today && r.remaining > 0;

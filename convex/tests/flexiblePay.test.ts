@@ -288,6 +288,30 @@ describe("paying out the reserve with extra days, and a new reserve", () => {
       ),
     ).toBe("CONFLICT");
 
+    // What the staff member sees: the new reserve held, the early payout, and every block of reserve days.
+    const home = await s.as.query(api.staff.home, {});
+    expect(home.reserve).toMatchObject({
+      label: "Reserve kept for you (paid when you leave)",
+      amount: 10_000,
+      status: "held",
+      paidOut: [{ paidOn: "2027-05-05", amount: 13_000 }],
+    });
+    const calendar = await s.as.query(api.staff.payCalendar, {});
+    expect(
+      calendar.reserve.blocks.map((b) => [b.from, b.to, b.status]),
+    ).toEqual([
+      ["2027-03-20", "2027-03-29", "released"],
+      ["2027-05-02", "2027-05-04", "released"],
+      ["2027-05-06", "2027-05-15", "held"],
+    ]);
+    const history = await s.as.query(api.staff.payments, {});
+    const payout = history.paydays.find((r) => r.title === "Reserve paid out")!;
+    expect([payout.date, payout.amount, payout.status]).toEqual([
+      "2027-05-05",
+      13_000,
+      "paid",
+    ]);
+
     // When they leave, only the new reserve is in the final settlement.
     await admin.as.mutation(api.people.setLastWorkingDay, {
       staffId: s.staffId,
