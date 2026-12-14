@@ -198,7 +198,7 @@ const BLOCK_STATUS = {
 
 function ReserveDetails({ reserve }: { reserve: PayCalendarData["reserve"] }) {
   const note = {
-    held: "Kept safe for you, paid when you leave",
+    held: "Kept safe for you",
     released: "Paid to you",
     forfeited: "Forfeited",
   } as const;
