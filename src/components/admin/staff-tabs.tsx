@@ -979,10 +979,13 @@ export function PaydaysTab({ data }: Props) {
       {rows.length > 0 ? (
         <PayPeriodGrid
           periods={periods}
-          reserve={{
-            from: schedule.reserve.startDate,
-            to: schedule.reserve.endDate,
-          }}
+          reserves={[
+            { from: schedule.reserve.startDate, to: schedule.reserve.endDate },
+            ...schedule.reservePeriods.map((p) => ({
+              from: p.startDate,
+              to: p.endDate,
+            })),
+          ]}
           settlementDate={schedule.settlement?.dueDate ?? null}
           absences={data.absences}
           pastRecords={data.pastRecords.filter((r) => !r.converted)}
@@ -993,11 +996,18 @@ export function PaydaysTab({ data }: Props) {
         />
       ) : null}
       {selectedId === "reserve" ? (
-        <Banner tone="info" title="Joining Reserve">
-          {formatDate(schedule.reserve.startDate)} –{" "}
+        <Banner tone="info" title="Reserve days">
+          Joining Reserve {formatDate(schedule.reserve.startDate)} –{" "}
           {formatDate(schedule.reserve.endDate)}:{" "}
-          {formatINR(schedule.reserve.amount)}, {schedule.reserve.status}. See
-          the Joining Reserve tab.
+          {formatINR(schedule.reserve.amount)}, {schedule.reserve.status}
+          {schedule.reservePeriods.map((p) => (
+            <span key={p.id}>
+              ; {formatDate(p.startDate)} – {formatDate(p.endDate)}:{" "}
+              {formatINR(p.amount)}, {p.status}
+            </span>
+          ))}
+          . Held now: {formatINR(schedule.heldReserve)}. See the Joining Reserve
+          tab.
         </Banner>
       ) : null}
       {rows.length === 0 ? (

@@ -131,6 +131,15 @@ export default function StaffHome() {
               {RESERVE_NOTE[home.reserve.status]}
               {home.reserve.note ? `: ${home.reserve.note}` : ""}
             </span>
+            {home.reserve.paidOut.map((p) => (
+              <span
+                key={p.paidOn + p.amount}
+                className="text-sm text-foreground-secondary"
+              >
+                Paid early: {formatINR(p.amount)} on{" "}
+                {formatDay(p.paidOn, "d MMM yyyy")}
+              </span>
+            ))}
           </div>
         </CardBody>
       </Card>

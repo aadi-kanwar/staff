@@ -55,7 +55,7 @@ export function PayCalendar({ data }: { data: PayCalendarData }) {
           payday: p.date,
           state: p.state,
         }))}
-        reserve={reserve.period}
+        reserves={reserve.blocks}
         settlementDate={data.settlement?.date ?? null}
         absences={data.absences}
         pastRecords={data.pastRecords}
@@ -190,9 +190,15 @@ function PeriodDetails({
   );
 }
 
+const BLOCK_STATUS = {
+  held: "held",
+  released: "paid",
+  forfeited: "forfeited",
+} as const;
+
 function ReserveDetails({ reserve }: { reserve: PayCalendarData["reserve"] }) {
   const note = {
-    held: "Kept safe for you, paid when you leave",
+    held: "Kept safe for you",
     released: "Paid to you",
     forfeited: "Forfeited",
   } as const;
@@ -202,10 +208,9 @@ function ReserveDetails({ reserve }: { reserve: PayCalendarData["reserve"] }) {
         <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground-secondary">
           <Icon icon={PiggyBank} />
         </span>
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-w-0 flex-col gap-1">
           <span className="text-sm text-foreground-secondary">
-            Joining Reserve · {formatDay(reserve.period.from, "d MMM")} –{" "}
-            {formatDay(reserve.period.to, "d MMM yyyy")}
+            {reserve.label}
           </span>
           <span className="tabular font-serif text-2xl">
             {formatINR(reserve.amount)}
@@ -214,6 +219,25 @@ function ReserveDetails({ reserve }: { reserve: PayCalendarData["reserve"] }) {
             {note[reserve.status]}
             {reserve.note ? `: ${reserve.note}` : ""}
           </span>
+          <ul className="flex flex-col text-sm text-foreground-secondary">
+            {reserve.blocks.map((b) => (
+              <li key={b.from}>
+                {b.kind === "joining" ? "Joining Reserve" : "Reserve days"} ·{" "}
+                {formatDay(b.from, "d MMM")} – {formatDay(b.to, "d MMM yyyy")} ·{" "}
+                {BLOCK_STATUS[b.status]}
+              </li>
+            ))}
+          </ul>
+          {reserve.paidOut.length > 0 ? (
+            <ul className="flex flex-col text-sm text-foreground-secondary">
+              {reserve.paidOut.map((p) => (
+                <li key={p.paidOn + p.amount}>
+                  Paid early: {formatINR(p.amount)} on{" "}
+                  {formatDay(p.paidOn, "d MMM yyyy")}
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </div>
       </CardBody>
     </Card>
