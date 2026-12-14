@@ -73,7 +73,7 @@ export default function AdminDashboard() {
           hint={`${data.dueSoon.length} ${data.dueSoon.length === 1 ? "payday" : "paydays"}`}
         />
         <Stat
-          label="Joining Reserves held"
+          label="Reserves held"
           value={formatINR(data.reservesHeld)}
           hint="Paid when people leave"
         />

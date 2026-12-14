@@ -28,6 +28,12 @@ import {
   PaymentModeSelect,
   RecordPaymentDialog,
 } from "@/components/admin/money-dialogs";
+import {
+  EditAdjustmentDialog,
+  EditPaydayDialog,
+  EditPaymentDialog,
+  EditReservePeriodDialog,
+} from "@/components/admin/edit-dialogs";
 import { PaydayBreakdown } from "@/components/admin/payday-breakdown";
 import {
   PayModeFields,
@@ -1036,7 +1042,7 @@ export function PaydaysTab({ data }: Props) {
                       {formatINR(row.net)} net
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <PaydayStatusBadge
                       status={row.status}
                       overdue={row.overdue}
@@ -1049,9 +1055,16 @@ export function PaydaysTab({ data }: Props) {
                         title={`${profile.name}, payday ${formatDay(row.dueDate, "d MMM")}`}
                       />
                     ) : null}
+                    {editable ? (
+                      <EditPaydayDialog
+                        payday={row}
+                        title={`${profile.name}, payday ${formatDay(row.dueDate, "d MMM yyyy")}`}
+                      />
+                    ) : null}
                   </div>
                 </div>
                 <PaydayBreakdown row={row} />
+                <PaydayEntries data={data} paydayKey={row.key} />
               </CardBody>
             </Card>
           ))}
@@ -1059,6 +1072,57 @@ export function PaydaysTab({ data }: Props) {
       )}
       <PastRecordsList data={data} />
     </>
+  );
+}
+
+/** A payday card's adjustments and payments, each editable. */
+function PaydayEntries({ data, paydayKey }: Props & { paydayKey: string }) {
+  const editable = data.profile.status === "active";
+  const adjustments = data.adjustments.filter((a) => a.paydayKey === paydayKey);
+  const payments = data.payments.filter((p) => p.paydayKey === paydayKey);
+  if (adjustments.length === 0 && payments.length === 0) return null;
+  return (
+    <ul
+      className="flex flex-col divide-y divide-border rounded-md border border-border text-sm"
+      aria-label="Adjustments and payments on this payday"
+    >
+      {adjustments.map((a) => (
+        <li key={a._id} className="flex items-center gap-2 px-3 py-1">
+          <span className="min-w-0 flex-1">
+            {ADJUSTMENT_LABEL[a.type]}: {a.note}
+          </span>
+          <span className="tabular">
+            {formatINR(a.type === "bonus" ? a.amount : -a.amount, {
+              signed: true,
+            })}
+          </span>
+          {editable ? (
+            <EditAdjustmentDialog
+              adjustment={a}
+              targets={data.adjustmentTargets}
+              compact
+            />
+          ) : null}
+        </li>
+      ))}
+      {payments.map((p) => (
+        <li key={p._id} className="flex items-center gap-2 px-3 py-1">
+          <span className="min-w-0 flex-1">
+            Paid {formatDay(p.paidOn, "d MMM yyyy")} ·{" "}
+            {PAYMENT_MODE_LABEL[p.mode]}
+            {p.note ? ` · ${p.note}` : ""}
+          </span>
+          <span className="tabular">{formatINR(p.amount)}</span>
+          {editable ? (
+            <EditPaymentDialog
+              payment={p}
+              targets={data.paymentTargets}
+              compact
+            />
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -1101,20 +1165,27 @@ function PastRecordsList({ data }: Props) {
                       </span>
                     ) : null}
                   </div>
-                  <Button
-                    variant="ghost"
-                    loading={busy}
-                    onClick={() => {
-                      if (window.confirm("Remove this past payment record?"))
-                        void run(
-                          () => remove({ recordId: r.recordId }),
-                          "Record removed.",
-                        );
-                    }}
-                  >
-                    <Icon icon={Trash2} />
-                    Remove
-                  </Button>
+                  <div className="flex gap-1">
+                    <PastPaymentDialog
+                      staffId={data.profile.staffId}
+                      name={data.profile.name}
+                      record={r}
+                    />
+                    <Button
+                      variant="ghost"
+                      loading={busy}
+                      onClick={() => {
+                        if (window.confirm("Remove this past payment record?"))
+                          void run(
+                            () => remove({ recordId: r.recordId }),
+                            "Record removed.",
+                          );
+                      }}
+                    >
+                      <Icon icon={Trash2} />
+                      Remove
+                    </Button>
+                  </div>
                 </div>
                 <DetailList
                   rows={[
@@ -1297,7 +1368,14 @@ export function LedgerTab({ data }: Props) {
                     signed: true,
                   })}
                 </TD>
-                <TD className="text-right">
+                <TD className="text-right whitespace-nowrap">
+                  {editable ? (
+                    <EditAdjustmentDialog
+                      adjustment={a}
+                      targets={data.adjustmentTargets}
+                      compact
+                    />
+                  ) : null}
                   {editable ? (
                     <Button
                       variant="ghost"
@@ -1352,7 +1430,14 @@ export function LedgerTab({ data }: Props) {
                 <TD>{PAYMENT_MODE_LABEL[p.mode]}</TD>
                 <TD className="text-foreground-secondary">{p.note ?? ""}</TD>
                 <TD className="tabular text-right">{formatINR(p.amount)}</TD>
-                <TD className="text-right">
+                <TD className="text-right whitespace-nowrap">
+                  {editable ? (
+                    <EditPaymentDialog
+                      payment={p}
+                      targets={data.paymentTargets}
+                      compact
+                    />
+                  ) : null}
                   {editable ? (
                     <Button
                       variant="ghost"
@@ -1591,7 +1676,10 @@ function ReservePeriodsSection({ data }: Props) {
                 </TD>
                 <TD className="tabular">{formatINR(p.amount)}</TD>
                 <TD>{RESERVE_STATUS[p.status]}</TD>
-                <TD className="text-right">
+                <TD className="text-right whitespace-nowrap">
+                  {profile.status === "active" ? (
+                    <EditReservePeriodDialog period={p} />
+                  ) : null}
                   {editable && p.status === "held" && p.paidKey === null ? (
                     <Button
                       variant="ghost"
@@ -1630,6 +1718,7 @@ function ReservePeriodsSection({ data }: Props) {
               <TH>What</TH>
               <TH>Amount</TH>
               <TH>Paid</TH>
+              <TH />
             </TR>
           </THead>
           <TBody>
@@ -1653,6 +1742,17 @@ function ReservePeriodsSection({ data }: Props) {
                 </TD>
                 <TD className="tabular">{formatINR(p.amount)}</TD>
                 <TD className="tabular">{formatINR(p.paid)}</TD>
+                <TD className="text-right">
+                  {profile.status === "active" && p.outstanding > 0 ? (
+                    <RecordPaymentDialog
+                      staffId={profile.staffId}
+                      paydayKey={p.key}
+                      outstanding={p.outstanding}
+                      title={`${profile.name}, reserve payout`}
+                      trigger="Pay the rest"
+                    />
+                  ) : null}
+                </TD>
               </TR>
             ))}
           </TBody>

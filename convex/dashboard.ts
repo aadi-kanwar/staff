@@ -50,12 +50,11 @@ export const summary = adminQuery({
       ),
       overdue: open.filter((r) => r.overdue),
       totalOwed: entries.reduce((a, { schedule }) => a + schedule.pending, 0),
+      /** Every reserve still held for active staff: the Joining Reserve
+       *  (unless paid out early) plus later reserve periods. */
       reservesHeld: entries
-        .filter(
-          ({ staff }) =>
-            staff.status === "active" && staff.reserveStatus === "held",
-        )
-        .reduce((a, { schedule }) => a + schedule.reserve.amount, 0),
+        .filter(({ staff }) => staff.status === "active")
+        .reduce((a, { schedule }) => a + schedule.heldReserve, 0),
       activeStaff: entries.filter(({ staff }) => staff.status === "active")
         .length,
       /** People who asked to change where their salary is paid. */

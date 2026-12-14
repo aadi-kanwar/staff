@@ -5,12 +5,13 @@ import type { MutationCtx } from "./_generated/server";
 import { notifyPayment } from "./notifications";
 import { writeAudit } from "./lib/audit";
 import { appError } from "./lib/errors";
+import { balancesOf, CHECK_UPCOMING, withMoneyCheck } from "./lib/moneyGuard";
 import { adminMutation, type AdminViewer } from "./lib/functions";
 import { amountSchema, isoDateSchema, noteSchema } from "./lib/inputRules";
 import type { Schedule } from "./lib/payroll";
 import { loadStaff, scheduleFor } from "./lib/staffData";
 import { todayInIndia } from "./lib/time";
-import { vPaymentMode } from "./lib/validators";
+import { vPaymentMode, vStoredPaymentMode } from "./lib/validators";
 
 const vItem = v.object({
   staffId: v.id("staff"),
@@ -156,6 +157,81 @@ export const remove = adminMutation({
         amount: payment.amount,
         paidOn: payment.paidOn,
         mode: payment.mode,
+      },
+    });
+    return null;
+  },
+});
+
+/**
+ * Corrects a recorded payment, for any period (paid or not): its amount,
+ * date, method, note, or the payday it counts towards. Refused if it would
+ * leave more paid on a payday than it owes. The old values stay in the audit log.
+ */
+export const update = adminMutation({
+  args: {
+    paymentId: v.id("payments"),
+    paydayKey: v.string(),
+    amount: v.number(),
+    paidOn: v.string(),
+    /** "opening" only for a payment already recorded as paid before the app. */
+    mode: vStoredPaymentMode,
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const payment = await ctx.db.get(args.paymentId);
+    if (payment === null) throw appError("NOT_FOUND");
+    const staff = await loadStaff(ctx, ctx.admin, payment.staffId);
+    if (staff.status !== "active")
+      throw appError(
+        "CONFLICT",
+        "This person has left. Their payments can't be changed.",
+      );
+    if (args.mode === "opening" && payment.mode !== "opening")
+      throw appError("INVALID_INPUT", "Choose cash, UPI or bank transfer.");
+    const amount = amountSchema.safeParse(args.amount);
+    if (!amount.success)
+      throw appError("INVALID_INPUT", amount.error.issues[0]?.message);
+    if (!isoDateSchema.safeParse(args.paidOn).success)
+      throw appError("INVALID_DATE");
+    const today = todayInIndia();
+    if (args.paidOn > today)
+      throw appError(
+        "INVALID_DATE",
+        "The payment date can't be in the future.",
+      );
+    const note = args.note?.trim() ? noteSchema.safeParse(args.note) : null;
+    if (note && !note.success)
+      throw appError("INVALID_INPUT", note.error.issues[0]?.message);
+    if (args.paydayKey !== payment.paydayKey) {
+      const schedule = await scheduleFor(ctx, staff, today, CHECK_UPCOMING);
+      if (!balancesOf(schedule).has(args.paydayKey))
+        throw appError("NOT_FOUND", "That payday wasn't found.");
+    }
+    const next = {
+      paydayKey: args.paydayKey,
+      amount: amount.data,
+      paidOn: args.paidOn,
+      mode: args.mode,
+      note: note?.data || undefined,
+    };
+    await withMoneyCheck(ctx, staff, () => ctx.db.patch(payment._id, next));
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: "payment.updated",
+      entityType: "payments",
+      entityId: payment._id,
+      staffId: staff._id,
+      metadata: {
+        before: {
+          paydayKey: payment.paydayKey,
+          amount: payment.amount,
+          paidOn: payment.paidOn,
+          mode: payment.mode,
+          note: payment.note,
+        },
+        after: next,
       },
     });
     return null;

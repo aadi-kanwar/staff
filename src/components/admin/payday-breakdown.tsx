@@ -1,4 +1,4 @@
-import { CircleAlert } from "lucide-react";
+import { CalendarClock, CircleAlert } from "lucide-react";
 import type { PaydayRow } from "@convex/lib/adminViews";
 import { Icon } from "@/components/ui/icon";
 import { DetailList } from "@/components/ui/stat";
@@ -48,6 +48,17 @@ export function PaydayBreakdown({ row }: { row: PaydayRow }) {
     ...(row.advance > 0
       ? [{ label: "Advance recovered", value: formatINR(-row.advance) }]
       : []),
+    ...(row.override?.amount != null
+      ? [
+          { label: "Calculated", value: formatINR(row.computedNet) },
+          {
+            label: row.override.note
+              ? `Changed by admin: ${row.override.note}`
+              : "Changed by admin",
+            value: formatINR(row.net - row.computedNet, { signed: true }),
+          },
+        ]
+      : []),
     { label: "Net payable", value: formatINR(row.net), strong: true },
     ...(row.paid > 0
       ? [
@@ -67,6 +78,15 @@ export function PaydayBreakdown({ row }: { row: PaydayRow }) {
   ].filter(Boolean);
   return (
     <div className="flex flex-col gap-2">
+      {row.override?.dueDate ? (
+        <p className="flex items-start gap-2 text-sm text-foreground-secondary">
+          <Icon icon={CalendarClock} className="mt-0.5" />
+          <span>
+            Payday moved from {formatDay(row.computedDueDate, "EEE d MMM yyyy")}
+            .
+          </span>
+        </p>
+      ) : null}
       <DetailList rows={rows} />
       {extra.length > 0 ? (
         <p className="text-xs text-foreground-secondary">

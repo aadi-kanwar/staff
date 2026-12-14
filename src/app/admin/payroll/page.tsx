@@ -9,6 +9,7 @@ import {
   PaymentModeSelect,
   RecordPaymentDialog,
 } from "@/components/admin/money-dialogs";
+import { EditPaydayDialog } from "@/components/admin/edit-dialogs";
 import type { OpenRow } from "@/components/admin/payday-list";
 import { PaydayBreakdown } from "@/components/admin/payday-breakdown";
 import { PaydayStatusBadge } from "@/components/app/payday-status";
@@ -338,6 +339,12 @@ export default function PayrollPage() {
                             outstanding={row.outstanding}
                             title={`${row.name}, ${formatDay(row.dueDate, "d MMM")}`}
                             trigger="Pay"
+                          />
+                        ) : null}
+                        {row.kind === "payday" && row.editable ? (
+                          <EditPaydayDialog
+                            payday={row}
+                            title={`${row.name}, payday ${formatDay(row.dueDate, "d MMM yyyy")}`}
                           />
                         ) : null}
                       </div>

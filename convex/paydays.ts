@@ -1,9 +1,13 @@
 /** Admin: due and upcoming paydays across all staff. */
 import { v } from "convex/values";
-import { adminQuery } from "./lib/functions";
+import { addRealDays } from "./lib/companyCalendar";
+import { writeAudit } from "./lib/audit";
+import { adminMutation, adminQuery } from "./lib/functions";
+import { CHECK_UPCOMING, dayLabel, withMoneyCheck } from "./lib/moneyGuard";
+import { loadStaff, scheduleFor } from "./lib/staffData";
 import { allSchedules, openPaydays, paydaysBetween } from "./lib/adminViews";
 import { appError } from "./lib/errors";
-import { isoDateSchema } from "./lib/inputRules";
+import { isoDateSchema, noteSchema } from "./lib/inputRules";
 import { todayInIndia } from "./lib/time";
 
 export const overview = adminQuery({
@@ -56,5 +60,121 @@ export const range = adminQuery({
       to: to.data,
       ...(await paydaysBetween(ctx, ctx.admin, today, from.data, to.data)),
     };
+  },
+});
+
+/** Largest fixed amount for one payday, in rupees. */
+const MAX_AMOUNT = 10_000_000;
+
+/** How far after its cycle ends a payday may be moved to. */
+const MOVE_MAX_DAYS = 365;
+
+/**
+ * Changes one payday, past or future: the date it is paid on and/or a fixed
+ * amount to pay instead of the calculated one (null puts either back to the
+ * calculated value). The note is shown to the staff member with the amount.
+ * Refused if more is already paid than the new amount.
+ */
+export const change = adminMutation({
+  args: {
+    staffId: v.id("staff"),
+    paydayKey: v.string(),
+    dueDate: v.union(v.string(), v.null()),
+    amount: v.union(v.number(), v.null()),
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const staff = await loadStaff(ctx, ctx.admin, args.staffId);
+    if (staff.status !== "active")
+      throw appError(
+        "CONFLICT",
+        "This person has left. Their record can't be changed.",
+      );
+    const today = todayInIndia();
+    const schedule = await scheduleFor(ctx, staff, today, CHECK_UPCOMING);
+    const payday = schedule.paydays.find((p) => p.key === args.paydayKey);
+    if (payday === undefined)
+      throw appError("NOT_FOUND", "That payday wasn't found.");
+
+    let dueDate: string | undefined;
+    if (args.dueDate !== null) {
+      if (!isoDateSchema.safeParse(args.dueDate).success)
+        throw appError("INVALID_DATE");
+      if (args.dueDate < payday.cycleStartDate)
+        throw appError(
+          "INVALID_DATE",
+          `The payday can't be before its period starts (${dayLabel(payday.cycleStartDate)}).`,
+        );
+      if (args.dueDate > addRealDays(payday.cycleEndDate, MOVE_MAX_DAYS))
+        throw appError(
+          "INVALID_DATE",
+          "The payday can be at most a year after its period ends.",
+        );
+      if (args.dueDate !== payday.computedDueDate) dueDate = args.dueDate;
+    }
+    let amount: number | undefined;
+    if (args.amount !== null) {
+      if (
+        !Number.isInteger(args.amount) ||
+        args.amount < 0 ||
+        args.amount > MAX_AMOUNT
+      )
+        throw appError("INVALID_INPUT", "Enter an amount in whole rupees.");
+      if (args.amount !== payday.computedNet) amount = args.amount;
+    }
+    const noteResult = args.note?.trim()
+      ? noteSchema.safeParse(args.note)
+      : null;
+    if (noteResult && !noteResult.success)
+      throw appError("INVALID_INPUT", noteResult.error.issues[0]?.message);
+    const note = noteResult?.data || undefined;
+
+    const existing = await ctx.db
+      .query("paydayOverrides")
+      .withIndex("by_payday", (q) => q.eq("paydayKey", args.paydayKey))
+      .unique();
+    const cleared = dueDate === undefined && amount === undefined;
+    if (cleared && existing === null) return null;
+    await withMoneyCheck(ctx, staff, async () => {
+      if (cleared) await ctx.db.delete(existing!._id);
+      else if (existing)
+        await ctx.db.replace(existing._id, {
+          staffId: staff._id,
+          paydayKey: args.paydayKey,
+          dueDate,
+          amount,
+          note,
+          updatedBy: ctx.admin.userId,
+          updatedAt: Date.now(),
+        });
+      else
+        await ctx.db.insert("paydayOverrides", {
+          staffId: staff._id,
+          paydayKey: args.paydayKey,
+          dueDate,
+          amount,
+          note,
+          updatedBy: ctx.admin.userId,
+          updatedAt: Date.now(),
+        });
+    });
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: cleared ? "payday.change_cleared" : "payday.changed",
+      entityType: "paydayOverrides",
+      entityId: existing?._id ?? args.paydayKey,
+      staffId: staff._id,
+      metadata: {
+        paydayKey: args.paydayKey,
+        calculated: {
+          dueDate: payday.computedDueDate,
+          amount: payday.computedNet,
+        },
+        before: payday.override,
+        after: cleared ? null : { dueDate, amount, note },
+      },
+    });
+    return null;
   },
 });

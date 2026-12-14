@@ -87,6 +87,14 @@ function paydayView(p: Payday, n: number) {
       amount: -p.halfDayDeduction,
     });
   lines.push(...adjustmentLines(p.adjustments));
+  // An admin set a different amount for this payday: the difference, with their note.
+  if (p.override?.amount != null && p.net !== p.computedNet)
+    lines.push({
+      label: p.override.note
+        ? `Amount changed: ${p.override.note}`
+        : "Amount changed",
+      amount: p.net - p.computedNet,
+    });
   return {
     id: `payday-${n}`,
     title: p.isFinal ? "Final pay" : "Salary",

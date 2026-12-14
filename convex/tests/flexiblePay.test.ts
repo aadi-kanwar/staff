@@ -312,6 +312,11 @@ describe("paying out the reserve with extra days, and a new reserve", () => {
       "paid",
     ]);
 
+    // The dashboard counts the new reserve, not the Joining Reserve already paid out.
+    expect(
+      (await admin.as.query(api.dashboard.summary, {})).reservesHeld,
+    ).toBe(10_000);
+
     // When they leave, only the new reserve is in the final settlement.
     await admin.as.mutation(api.people.setLastWorkingDay, {
       staffId: s.staffId,

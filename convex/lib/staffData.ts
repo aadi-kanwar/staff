@@ -63,6 +63,14 @@ export async function reservePeriodsOf(ctx: DbCtx, staffId: Id<"staff">) {
     .collect();
 }
 
+/** A staff member's payday changes made by an admin. */
+export async function overridesOf(ctx: DbCtx, staffId: Id<"staff">) {
+  return await ctx.db
+    .query("paydayOverrides")
+    .withIndex("by_staff", (q) => q.eq("staffId", staffId))
+    .collect();
+}
+
 /** Everything the payroll engine needs for one person. */
 export async function engineInputFor(
   ctx: DbCtx,
@@ -70,15 +78,15 @@ export async function engineInputFor(
   today = todayInIndia(),
   upcoming?: number,
 ): Promise<EngineInput> {
-  const [terms, attendance, adjustments, payments, periods] = await Promise.all(
-    [
+  const [terms, attendance, adjustments, payments, periods, overrides] =
+    await Promise.all([
       termsOf(ctx, staff._id),
       attendanceOf(ctx, staff._id),
       adjustmentsOf(ctx, staff._id),
       paymentsOf(ctx, staff._id),
       reservePeriodsOf(ctx, staff._id),
-    ],
-  );
+      overridesOf(ctx, staff._id),
+    ]);
   const byDate: Record<string, AttendanceStatus> = {};
   for (const row of attendance) byDate[row.date] = row.status;
   return {
@@ -113,6 +121,12 @@ export async function engineInputFor(
       endIndex: p.endIndex,
       status: p.status,
       paidKey: p.paidKey,
+    })),
+    overrides: overrides.map((o) => ({
+      paydayKey: o.paydayKey,
+      dueDate: o.dueDate,
+      amount: o.amount,
+      note: o.note,
     })),
     upcoming,
   };

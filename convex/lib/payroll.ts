@@ -155,6 +155,17 @@ export type PaymentInput = {
   note?: string;
 };
 
+/**
+ * An admin's change to one payday: a different date it is paid on and/or a
+ * fixed amount to pay instead of the calculated one.
+ */
+export type PaydayOverrideInput = {
+  paydayKey: string;
+  dueDate?: string;
+  amount?: number;
+  note?: string;
+};
+
 export type EngineInput = {
   staffId: string;
   /** Real date (YYYY-MM-DD, Asia/Kolkata). The 31st counts as the 1st of the next month. */
@@ -176,6 +187,8 @@ export type EngineInput = {
   joiningReservePaidKey?: string;
   /** Reserve periods after joining (see ReservePeriodInput). */
   reservePeriods?: ReservePeriodInput[];
+  /** Admin changes to single paydays (see PaydayOverrideInput). */
+  overrides?: PaydayOverrideInput[];
   /** How many paydays after today to include (default 6). Ignored once a last working day is set. */
   upcoming?: number;
 };
@@ -226,8 +239,18 @@ export type Payday = {
   advance: number;
   adjustments: AdjustmentInput[];
   payments: PaymentInput[];
-  /** earning + bonus − deduction − advance, rounded to the rupee. */
+  /** What to pay: the admin's fixed amount if set, else computedNet. */
   net: number;
+  /** earning + bonus − deduction − advance, rounded to the rupee. */
+  computedNet: number;
+  /** The payday's date before any admin change. */
+  computedDueDate: string;
+  /** The admin's change to this payday, if any. */
+  override: {
+    amount: number | null;
+    dueDate: string | null;
+    note: string | null;
+  } | null;
   paid: number;
   outstanding: number;
   status: PaydayStatus;
@@ -601,6 +624,9 @@ export function computeSchedule(input: EngineInput): Schedule {
 
   const adjustmentsByKey = groupBy(input.adjustments, (a) => a.paydayKey);
   const paymentsByKey = groupBy(input.payments, (p) => p.paydayKey);
+  const overrideByKey = new Map(
+    (input.overrides ?? []).map((o) => [o.paydayKey, o]),
+  );
   const periods = [...(input.reservePeriods ?? [])].sort(
     (a, b) => a.startIndex - b.startIndex,
   );
@@ -638,9 +664,12 @@ export function computeSchedule(input: EngineInput): Schedule {
       adjustments.filter((a) => a.type === "advance"),
       (a) => a.amount,
     );
-    const net = Math.round(earning + bonus - deduction - advance);
+    const computedNet = Math.round(earning + bonus - deduction - advance);
+    const o = overrideByKey.get(key);
+    const net = o?.amount ?? computedNet;
     const paid = sumOf(payments, (p) => p.amount);
-    const dueDate = toRealDate(cycle.dueIndex);
+    const computedDueDate = toRealDate(cycle.dueIndex);
+    const dueDate = o?.dueDate ?? computedDueDate;
     return {
       key,
       paydayIndex: cycle.paydayIndex,
@@ -669,6 +698,15 @@ export function computeSchedule(input: EngineInput): Schedule {
       adjustments,
       payments,
       net,
+      computedNet,
+      computedDueDate,
+      override: o
+        ? {
+            amount: o.amount ?? null,
+            dueDate: o.dueDate ?? null,
+            note: o.note ?? null,
+          }
+        : null,
       paid,
       outstanding: net - paid,
       status: paydayStatus(dueDate, input.today, net, paid),
@@ -765,7 +803,15 @@ export function computeSchedule(input: EngineInput): Schedule {
     paydays.filter((p) => p.dueDate <= input.today),
     (p) => p.outstanding,
   );
-  const next = paydays.find((p) => p.dueDate > input.today) ?? null;
+  // The soonest payday after today (an admin may have moved a payday's date).
+  const next =
+    paydays
+      .filter((p) => p.dueDate > input.today)
+      .reduce<Payday | null>(
+        (soonest, p) =>
+          soonest === null || p.dueDate < soonest.dueDate ? p : soonest,
+        null,
+      ) ?? null;
 
   let settlement: FinalSettlement | null = null;
   if (lastIndex !== null && input.lastWorkingDay) {
