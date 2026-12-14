@@ -113,9 +113,13 @@ function StaffDetail() {
           hint={`per month · ${data.current.payModeLabel}`}
         />
         <Stat
-          label="Joining Reserve"
-          value={formatINR(schedule.reserve.amount)}
-          hint={profile.reserveStatus}
+          label="Reserve held"
+          value={formatINR(schedule.heldReserve)}
+          hint={
+            schedule.reservePeriods.length > 0
+              ? "all reserves"
+              : `Joining Reserve, ${profile.reserveStatus}`
+          }
         />
       </dl>
       <PayoutRequestBanner data={data} />
