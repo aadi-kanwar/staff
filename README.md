@@ -203,8 +203,13 @@ from the 1st of a month you choose (up to 2 months back). After that:
   reserve, from the 10th of that month until the 10th of the next.
 - On the move, each person's pay mode becomes Monthly (10th) from that month
   (a 16-day or custom cycle running then ends the day before, paid as
-  usual). The reserve still held for them (Joining Reserve and earlier
-  reserve periods) is paid with their first monthly payday from that month.
+  usual). Nothing already recorded changes: payments, adjustments and past
+  records stay as they are.
+- A Joining Reserve still held (and reserve periods from before the move)
+  stays held, shown on its own under **Reserves held** (Dashboard, Payroll,
+  the person's Paydays tab), never as due or overdue. When paying them,
+  **Add reserve to payout** in the payment dialog adds it to that payday
+  (and **Take reserve off** undoes it). Their rolling reserve starts after.
 - People who join afterwards have no Joining Reserve and no reserve in the
   month they join; theirs starts with days 1–10 of the next month. Only
   Monthly (10th) can be chosen for anyone from then on.

@@ -241,3 +241,72 @@ export const decideHold = adminMutation({
     return null;
   },
 });
+
+/**
+ * Rolling reserve: "Add reserve to payout". The old reserve still held (the
+ * Joining Reserve and reserve periods from before the move) is paid with
+ * this payday; from then on the person has the rolling reserve. `add: false`
+ * takes it off again (refused if that payday would then be overpaid).
+ */
+export const addReserve = adminMutation({
+  args: {
+    staffId: v.id("staff"),
+    paydayKey: v.string(),
+    add: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const staff = await loadStaff(ctx, ctx.admin, args.staffId);
+    if (staff.status !== "active")
+      throw appError(
+        "CONFLICT",
+        "This person has left. Their record can't be changed.",
+      );
+    if (staff.rollingFrom === undefined)
+      throw appError(
+        "CONFLICT",
+        "This is for the rolling reserve, which hasn't started for them.",
+      );
+    const schedule = await scheduleFor(
+      ctx,
+      staff,
+      todayInIndia(),
+      CHECK_UPCOMING,
+    );
+    const payday = schedule.paydays.find((p) => p.key === args.paydayKey);
+    if (payday === undefined)
+      throw appError("NOT_FOUND", "That payday wasn't found.");
+    if (args.add) {
+      if (staff.lastWorkingDay !== undefined)
+        throw appError(
+          "CONFLICT",
+          "A last working day is set: the reserve is paid with the final settlement.",
+        );
+      if (schedule.oldReserveHeld <= 0)
+        throw appError("CONFLICT", "No reserve is held for them.");
+      if (payday.status === "paid" || payday.status === "on_hold")
+        throw appError("CONFLICT", "Choose a payday that isn't paid yet.");
+      await ctx.db.patch(staff._id, { reserveFoldKey: args.paydayKey });
+    } else {
+      if (staff.reserveFoldKey !== args.paydayKey)
+        throw appError("CONFLICT", "The reserve isn't on that payday.");
+      await withMoneyCheck(ctx, staff, async () => {
+        await ctx.db.patch(staff._id, { reserveFoldKey: undefined });
+      });
+    }
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: args.add
+        ? "reserve.added_to_payout"
+        : "reserve.removed_from_payout",
+      entityType: "staff",
+      entityId: staff._id,
+      staffId: staff._id,
+      metadata: {
+        paydayKey: args.paydayKey,
+        amount: args.add ? schedule.oldReserveHeld : payday.reserveIncluded,
+      },
+    });
+    return null;
+  },
+});

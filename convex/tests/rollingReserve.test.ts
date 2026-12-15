@@ -18,10 +18,14 @@ const monthly = (from: string, salary = 30_000): Terms => ({
   payMode: "monthly_10th",
 });
 
+/** The March payday's key (where the old reserve is added in these tests). */
+const MARCH = `s1:${joinIndexFromRealDate("2027-04-10")}`;
+
 function input(
   overrides: Partial<EngineInput> & { joinDate: string },
 ): EngineInput {
   return {
+    reserveFoldKey: MARCH,
     staffId: "s1",
     terms: [monthly(overrides.joinDate)],
     attendance: {},
@@ -35,14 +39,27 @@ function input(
 }
 
 describe("rolling reserve (engine)", () => {
-  test("the Joining Reserve still held is paid with the first monthly payday", () => {
-    const s = computeSchedule(input({ joinDate: "2027-01-01" }));
+  test("the old reserve stays held (not due) until added to a payout", () => {
+    const held = computeSchedule(
+      input({ joinDate: "2027-01-01", reserveFoldKey: null }),
+    );
+    expect(held.oldReserveHeld).toBe(10_000);
+    expect(held.heldReserve).toBe(10_000);
+    expect(held.rolling).toBeNull();
+    expect(held.paydays.every((p) => p.reserveIncluded === 0)).toBe(true);
+    const key = held.paydays.find(
+      (p) => p.cycleStartDate === "2027-03-01",
+    )!.key;
+    const s = computeSchedule(
+      input({ joinDate: "2027-01-01", reserveFoldKey: key }),
+    );
     const march = s.paydays.find((p) => p.cycleStartDate === "2027-03-01")!;
     expect(march.dueDate).toBe("2027-04-10");
     expect(Math.round(march.reserveIncluded)).toBe(10_000);
     expect(march.net).toBe(40_000);
     expect(s.reserve.foldedInto).toBe(march.key);
-    expect(s.heldReserve).toBe(0);
+    expect([s.heldReserve, s.oldReserveHeld]).toEqual([0, 0]);
+    expect(s.rolling?.startDate).toBe("2027-03-01");
     // Other months are unchanged.
     const feb = s.paydays.find((p) => p.cycleStartDate === "2027-02-01")!;
     expect([feb.reserveIncluded, feb.net]).toEqual([0, 30_000]);
@@ -172,9 +189,36 @@ describe("moving everyone to the rolling reserve", () => {
       (p) => p.dueDate === "2027-04-10",
     )!;
     expect(march.cycleStartDate).toBe("2027-03-01");
-    expect(march.reserveIncluded).toBe(10_000);
-    expect(view.schedule.heldReserve).toBe(0);
-    expect(view.schedule.rolling?.startDate).toBe("2027-03-01");
+    // The old Joining Reserve stays held, on its own, until added to a payout.
+    expect(march.reserveIncluded).toBe(0);
+    expect(march.reserveToAdd).toBe(10_000);
+    expect(view.schedule.oldReserveHeld).toBe(10_000);
+    expect(view.schedule.rolling).toBeNull();
+    await admin.as.mutation(api.paydays.addReserve, {
+      staffId: s.staffId,
+      paydayKey: march.key,
+      add: true,
+    });
+    const added = (await admin.as.query(api.people.get, {
+      staffId: s.staffId,
+    }))!;
+    const march2 = added.schedule.paydays.find((p) => p.key === march.key)!;
+    expect([march2.reserveIncluded, march2.reserveAdded]).toEqual([
+      10_000,
+      true,
+    ]);
+    expect(added.schedule.heldReserve).toBe(0);
+    expect(added.schedule.rolling?.startDate).toBe("2027-03-01");
+    // It can be taken off again.
+    await admin.as.mutation(api.paydays.addReserve, {
+      staffId: s.staffId,
+      paydayKey: march.key,
+      add: false,
+    });
+    expect(
+      (await admin.as.query(api.people.get, { staffId: s.staffId }))!.schedule
+        .oldReserveHeld,
+    ).toBe(10_000);
 
     // Another month can't be chosen now; the same one again is fine.
     expect(

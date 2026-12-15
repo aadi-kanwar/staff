@@ -155,12 +155,14 @@ export function RollingReserveSettings() {
                         </li>
                         <li>
                           {example.month}&apos;s salary is paid in full on{" "}
-                          {example.payday}, together with any reserve still held
-                          for them (Joining Reserve and earlier reserves).
+                          {example.payday}. A Joining Reserve still held stays
+                          held (not due) until you add it to a payout with “Add
+                          reserve to payout”.
                         </li>
                         <li>
                           The reserve is then {example.reserve}, and so on each
-                          month.
+                          month (for someone with a Joining Reserve still held,
+                          once it is added to a payout).
                         </li>
                         <li>
                           People who join from then on have no Joining Reserve.

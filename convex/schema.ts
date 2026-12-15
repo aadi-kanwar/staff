@@ -110,6 +110,8 @@ export default defineSchema({
     lastWorkingDay: v.optional(v.string()),
     /** Rolling reserve from this month (YYYY-MM-01); see lib/payroll.ts. */
     rollingFrom: v.optional(v.string()),
+    /** Rolling reserve: the payday (key) the old reserve was added to ("Add reserve to payout"). */
+    reserveFoldKey: v.optional(v.string()),
     reserveStatus: vReserveStatus,
     reserveForfeitReason: v.optional(v.string()),
     /** Set when the Joining Reserve was paid out early: the payout key it was paid under. */

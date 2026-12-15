@@ -5,6 +5,7 @@ import Link from "next/link";
 import { api } from "@convex/_generated/api";
 import { DuesCalendar } from "@/components/admin/dues-calendar";
 import { PaydayList } from "@/components/admin/payday-list";
+import { OldReserves } from "@/components/admin/old-reserves";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -141,6 +142,8 @@ export default function AdminDashboard() {
           Release their pay, or set what to pay (or nothing).
         </Banner>
       ))}
+
+      <OldReserves rows={data.oldReserves} />
 
       {data.settlementsWaiting.map((s) => (
         <Banner

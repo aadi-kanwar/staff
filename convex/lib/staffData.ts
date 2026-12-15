@@ -131,6 +131,7 @@ export async function engineInputFor(
     })),
     upcoming,
     rollingFrom: staff.rollingFrom ?? null,
+    reserveFoldKey: staff.reserveFoldKey ?? null,
   };
 }
 

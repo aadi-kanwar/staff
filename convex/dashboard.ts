@@ -47,7 +47,11 @@ export const summary = adminQuery({
     const open = openPaydays(entries, today, 7);
     const weekEnd = addRealDays(today, 7);
     const thisMonth = monthBounds(today);
-    const { month, rows: monthRows } = await paydaysBetween(
+    const {
+      month,
+      rows: monthRows,
+      oldReserves,
+    } = await paydaysBetween(
       ctx,
       ctx.admin,
       today,
@@ -60,6 +64,8 @@ export const summary = adminQuery({
       month,
       /** Every payday due this month, paid or not. */
       monthRows,
+      /** Rolling reserve: old reserves still held (not due), to add to a payout. */
+      oldReserves,
       attendance: { working: working.length, marked },
       dueSoon: open.filter(
         (r) => r.dueDate >= today && r.dueDate <= weekEnd && !r.overdue,

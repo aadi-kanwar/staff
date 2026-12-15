@@ -207,9 +207,15 @@ export type EngineInput = {
    * Real date (a month's 1st) from which the rolling reserve applies. Staff
    * who join on or after it have no Joining Reserve (paid from their first
    * day); staff who joined before have the reserve still held paid with the
-   * first payday from this month on. Leavers' later pay goes on hold.
+   * payday the admin adds it to (reserveFoldKey). Leavers' later pay goes on hold.
    */
   rollingFrom?: string | null;
+  /**
+   * Rolling reserve: the payday (key) the admin added the old reserve to
+   * ("Add reserve to payout"). The Joining Reserve and earlier reserve
+   * periods still held are paid with it; the rolling reserve starts then.
+   */
+  reserveFoldKey?: string | null;
 };
 
 export type DayCounts = Record<AttendanceStatus, number> & {
@@ -371,8 +377,10 @@ export type Schedule = {
   heldReserve: number;
   /** Company owes now: Σ outstanding of cycle paydays due on or before today. Excludes the reserve and pay on hold. */
   pending: number;
-  /** The rolling reserve now (days 1–10 of a month), or null. */
+  /** The rolling reserve now (days 1–10 of a month), or null (also while an old reserve is still held). */
   rolling: RollingReserve | null;
+  /** Rolling reserve: the old reserve still held (Joining Reserve, earlier periods), to add to a payout. Rounded. */
+  oldReserveHeld: number;
   /** True when the rolling reserve applies to this person. */
   rollingApplies: boolean;
   /** A leaver's pay on hold until the admin decides (rolling reserve). */
@@ -743,35 +751,49 @@ export function computeSchedule(input: EngineInput): Schedule {
     };
   });
 
-  // Moving to the rolling reserve: the reserve still held then (Joining
-  // Reserve and earlier reserve periods) is paid with the first payday from
-  // that month on.
-  const foldCycle =
-    rollingIndex !== null && !noJoiningReserve
-      ? (cycles.find((c) => c.startIndex >= rollingIndex) ?? null)
-      : null;
-  const foldIndex = foldCycle ? cycles.indexOf(foldCycle) : -1;
-  const foldJoining =
-    foldCycle !== null &&
+  // Rolling reserve: the reserve still held from before (Joining Reserve and
+  // reserve periods that started before the move) is paid with the payday
+  // the admin adds it to.
+  const cycleKeys: string[] = [];
+  {
+    const seen = new Set<string>();
+    for (const c of cycles) {
+      let k = paydayKey(input.staffId, c.paydayIndex);
+      if (seen.has(k)) k = `${k}:${c.startIndex}`;
+      seen.add(k);
+      cycleKeys.push(k);
+    }
+  }
+  const foldIndex =
+    rollingIndex !== null && input.reserveFoldKey
+      ? cycleKeys.indexOf(input.reserveFoldKey)
+      : -1;
+  const joiningOld =
+    rollingIndex !== null &&
     reserve.exists &&
     input.reserveStatus === "held" &&
     !input.joiningReservePaidKey;
-  const foldPeriods = new Set(
-    foldCycle === null || rollingIndex === null
+  const oldPeriods =
+    rollingIndex === null
       ? []
-      : reservePeriods
-          .filter(
-            (p) =>
-              p.status === "held" && !p.paidKey && p.startIndex < rollingIndex,
-          )
-          .map((p) => p.id),
+      : reservePeriods.filter(
+          (p) =>
+            p.status === "held" && !p.paidKey && p.startIndex < rollingIndex,
+        );
+  const foldJoining = foldIndex >= 0 && joiningOld;
+  const foldPeriods = new Set(
+    foldIndex >= 0 ? oldPeriods.map((p) => p.id) : [],
   );
   const foldExact =
     (foldJoining ? reserve.exactAmount : 0) +
-    sumOf(
-      reservePeriods.filter((p) => foldPeriods.has(p.id)),
-      (p) => p.exactAmount,
-    );
+    sumOf(oldPeriods, (p) => (foldPeriods.has(p.id) ? p.exactAmount : 0));
+  const oldReserveHeld =
+    foldIndex >= 0
+      ? 0
+      : Math.round(
+          (joiningOld ? reserve.exactAmount : 0) +
+            sumOf(oldPeriods, (p) => p.exactAmount),
+        );
 
   const usedKeys = new Set<string>();
   const paydays: Payday[] = cycles.map((cycle, index) => {
@@ -947,7 +969,7 @@ export function computeSchedule(input: EngineInput): Schedule {
   // The rolling reserve now: days 1–10 of a month (not the joining month),
   // from the 10th of that month until the 10th of the next.
   let rolling: RollingReserve | null = null;
-  if (rollingIndex !== null && lastIndex === null) {
+  if (rollingIndex !== null && lastIndex === null && oldReserveHeld === 0) {
     const month = rollingReserveMonth(todayIndex);
     if (month >= rollingIndex && month > monthStart(joinIndex)) {
       const from = Math.max(month, earningStartIndex);
@@ -1026,6 +1048,7 @@ export function computeSchedule(input: EngineInput): Schedule {
     heldReserve,
     pending,
     rolling,
+    oldReserveHeld,
     rollingApplies: rollingIndex !== null,
     onHold,
     next,

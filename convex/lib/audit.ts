@@ -54,7 +54,9 @@ export type AuditAction =
   | "payday.hold_released"
   | "payday.held"
   | "rolling_reserve.started"
-  | "rolling_reserve.staff_moved";
+  | "rolling_reserve.staff_moved"
+  | "reserve.added_to_payout"
+  | "reserve.removed_from_payout";
 
 /**
  * Appends one entry to the admin audit log. Never put passwords, tokens or

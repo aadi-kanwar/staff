@@ -296,10 +296,14 @@ export const get = adminQuery({
         /** Pay kept on hold after leaving, until decided. */
         onHold: schedule.onHold,
         pending: schedule.pending,
-        next: schedule.next && paydayRow(staff, schedule.next, today),
+        next: schedule.next && paydayRow(staff, schedule.next, today, schedule),
         settlement: schedule.settlement,
         unsettledAdjustments: schedule.unsettledAdjustments,
-        paydays: schedule.paydays.map((p) => paydayRow(staff, p, today)),
+        paydays: schedule.paydays.map((p) =>
+          paydayRow(staff, p, today, schedule),
+        ),
+        /** Rolling reserve: the old reserve still held (shown on its own, not as due). */
+        oldReserveHeld: schedule.oldReserveHeld,
       },
       adjustments: adjustments
         .map((a) => ({
@@ -1540,6 +1544,11 @@ export async function applyTerms(
     await ctx.db.patch(a._id, { paydayKey: to });
     moved += 1;
   }
+  // The old reserve added to a payday that's gone moves with its days.
+  if (staff.reserveFoldKey && !keys.has(staff.reserveFoldKey)) {
+    const to = target(staff.reserveFoldKey);
+    await ctx.db.patch(staff._id, { reserveFoldKey: to ?? undefined });
+  }
   // A payday change (date or fixed amount) belongs to that exact payday:
   // if the payday is gone, so is the change (kept in the audit log).
   for (const o of await overridesOf(ctx, staff._id))
@@ -1680,6 +1689,11 @@ export const forfeitReserve = adminMutation({
     );
     if (staff.reserveStatus !== "held")
       throw appError("CONFLICT", "The Joining Reserve isn't held any more.");
+    if (staff.reserveFoldKey !== undefined)
+      throw appError(
+        "CONFLICT",
+        "The reserve was added to a payout. Take it off that payout first.",
+      );
     await ctx.db.patch(staff._id, {
       reserveStatus: "forfeited",
       reserveForfeitReason: reason,
@@ -1784,6 +1798,11 @@ export const releaseReserve = adminMutation({
   handler: async (ctx, args) => {
     const staff = await loadStaff(ctx, ctx.admin, args.staffId);
     requireEditable(staff);
+    if (staff.reserveFoldKey !== undefined)
+      throw appError(
+        "CONFLICT",
+        "The reserve was added to a payout. Take it off that payout first.",
+      );
     if (staff.lastWorkingDay !== undefined)
       throw appError(
         "CONFLICT",

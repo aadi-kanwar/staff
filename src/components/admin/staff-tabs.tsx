@@ -978,6 +978,22 @@ export function PaydaysTab({ data }: Props) {
           </div>
         ) : null}
       </div>
+      {schedule.oldReserveHeld > 0 ? (
+        <Card>
+          <CardBody className="flex flex-col gap-1">
+            <span className="text-sm text-foreground-secondary">
+              Joining Reserve held (from before the rolling reserve)
+            </span>
+            <span className="tabular font-serif text-2xl">
+              {formatINR(schedule.oldReserveHeld)}
+            </span>
+            <span className="text-sm text-foreground-secondary">
+              Not due. When you pay a payday, choose “Add reserve to payout” to
+              pay it with that salary; their rolling reserve starts after.
+            </span>
+          </CardBody>
+        </Card>
+      ) : null}
       {schedule.settlement ? (
         <Banner tone="info" title="Leaving">
           Last working day {formatDate(schedule.settlement.lastWorkingDay)}. See
@@ -1073,6 +1089,10 @@ export function PaydaysTab({ data }: Props) {
                         paydayKey={row.key}
                         outstanding={row.outstanding}
                         title={`${profile.name}, payday ${formatDay(row.dueDate, "d MMM")}`}
+                        reserveToAdd={row.reserveToAdd}
+                        reserveAdded={
+                          row.reserveAdded ? row.reserveIncluded : 0
+                        }
                       />
                     ) : null}
                     {editable && row.holdable ? (
@@ -1641,7 +1661,9 @@ function RollingReserveCard({ data }: Props) {
             <p className="text-sm text-foreground-secondary">
               {profile.lastWorkingDay
                 ? "Leaving: their pay after the last working day is on hold until you decide (Paydays tab)."
-                : `No reserve this month: it starts with days 1–10 of the month after joining (since ${formatDay(schedule.rollingFrom, "MMMM yyyy")}).`}
+                : schedule.oldReserveHeld > 0
+                  ? `Starts once the Joining Reserve still held (${formatINR(schedule.oldReserveHeld)}) is added to a payout: use “Add reserve to payout” when paying.`
+                  : `No reserve this month: it starts with days 1–10 of the month after joining (since ${formatDay(schedule.rollingFrom, "MMMM yyyy")}).`}
             </p>
           )}
           {editable && rolling?.paydayKey ? (
@@ -1688,7 +1710,7 @@ export function ReserveTab({ data }: Props) {
   return (
     <>
       <RollingReserveCard data={data} />
-      <SectionTitle description="The first 10 days from joining are withheld and paid with the final settlement (or, on moving to the rolling reserve, with the first monthly payday). Shown to staff as “Joining Reserve (paid when you leave)”.">
+      <SectionTitle description="The first 10 days from joining are withheld and paid with the final settlement (or, under the rolling reserve, with the payout you add it to). Shown to staff as “Joining Reserve (paid when you leave)”.">
         Joining Reserve
       </SectionTitle>
       <Card>
