@@ -97,6 +97,13 @@ function paydayView(p: Payday, n: number) {
       label: "Reserve paid with this salary",
       amount: p.reserveIncluded,
     });
+  if (p.heldBack > 0)
+    lines.push({ label: "Held back (paid later)", amount: -p.heldBack });
+  if (p.heldBackPaid > 0)
+    lines.push({
+      label: "Held back earlier, paid now",
+      amount: p.heldBackPaid,
+    });
   lines.push(...adjustmentLines(p.adjustments));
   // An admin set a different amount for this payday: the difference, with their note.
   if (p.override?.amount != null && p.net !== p.computedNet)
@@ -319,6 +326,10 @@ export const home = staffQuery({
       pending: Math.max(schedule.pending, 0),
       /** Pay kept on hold after leaving, until the admin decides. */
       onHold: schedule.onHold,
+      /** Their pay is on hold ("Hold pay"), not because they're leaving. */
+      payHeld: staff.payHeldSince !== undefined,
+      /** Held back from paydays, paid later. */
+      heldBack: schedule.heldBack,
       reserve: reserveView(schedule, staff.reserveForfeitReason),
       finalSettlement:
         settlement && staff.status === "active"

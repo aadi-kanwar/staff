@@ -16,6 +16,7 @@ import { writeAudit } from "./lib/audit";
 import { withMoneyCheck } from "./lib/moneyGuard";
 import {
   addRealDays,
+  DAYS_PER_MONTH,
   indexOnOrBefore,
   joinIndexFromRealDate,
   toRealDate,
@@ -57,6 +58,7 @@ import { recordSettlement } from "./lib/settlement";
 import {
   allStaff,
   engineInputFor,
+  holdBacksOf,
   loadStaff,
   overridesOf,
   reservePeriodsOf,
@@ -125,6 +127,7 @@ export const list = adminQuery({
           status: staff.status,
           joinDate: staff.joinDate,
           lastWorkingDay: staff.lastWorkingDay ?? null,
+          payHeld: staff.payHeldSince !== undefined,
           monthlySalary: terms.monthlySalary,
           payMode: terms.payMode,
           payModeLabel: payModeLabel(terms),
@@ -225,6 +228,8 @@ export const get = adminQuery({
         joinDate: staff.joinDate,
         status: staff.status,
         lastWorkingDay: staff.lastWorkingDay ?? null,
+        /** "Hold pay" is on since this date (attendance can't be marked). */
+        payHeldSince: staff.payHeldSince ?? null,
         attendanceFrom: staff.attendanceFrom,
         reserveStatus: staff.reserveStatus,
         reserveForfeitReason: staff.reserveForfeitReason ?? null,
@@ -304,6 +309,20 @@ export const get = adminQuery({
         ),
         /** Rolling reserve: the old reserve still held (shown on its own, not as due). */
         oldReserveHeld: schedule.oldReserveHeld,
+        /** Money held back from paydays, not added to a payout yet. */
+        heldBack: schedule.heldBack,
+        holdBacks: (await holdBacksOf(ctx, staff._id))
+          .map((h) => ({
+            holdBackId: h._id,
+            amount: h.amount,
+            note: h.note,
+            fromDate: paydayDates.get(h.paydayKey) ?? null,
+            paidWithDate: h.releasedKey
+              ? (paydayDates.get(h.releasedKey) ?? null)
+              : null,
+            createdAt: h.createdAt,
+          }))
+          .sort((a, b) => b.createdAt - a.createdAt),
       },
       adjustments: adjustments
         .map((a) => ({
@@ -1133,6 +1152,7 @@ export const deleteStaff = adminMutation({
         .collect(),
       reservePeriods: await reservePeriodsOf(ctx, staff._id),
       paydayOverrides: await overridesOf(ctx, staff._id),
+      holdBacks: await holdBacksOf(ctx, staff._id),
       rollingSnapshots: await ctx.db
         .query("rollingSnapshots")
         .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
@@ -1454,14 +1474,17 @@ function sameMode(a: Terms, b: Terms): boolean {
 
 /**
  * Under the rolling reserve everyone is paid monthly: the terms in force from
- * that month on must all be "Monthly (10th)".
+ * the month after the move on must all be "Monthly (10th)".
  */
 export function rollingTermsProblem(
   rollingFrom: string | null | undefined,
   terms: Terms[],
 ): string | null {
-  const start = rollingStartIndex(rollingFrom);
-  if (start === null) return null;
+  const month = rollingStartIndex(rollingFrom);
+  if (month === null) return null;
+  // In the month of the move a shorter cycle may still run (see
+  // rollingReserve.ts); from the next month on, everyone is monthly.
+  const start = month + DAYS_PER_MONTH;
   const sorted = sortTerms(terms);
   const inForce = sorted.filter(
     (t, j) =>
@@ -1555,6 +1578,21 @@ export async function applyTerms(
     if (to === null) continue;
     await ctx.db.patch(a._id, { paydayKey: to });
     moved += 1;
+  }
+  for (const h of await holdBacksOf(ctx, staff._id)) {
+    const patch: { paydayKey?: string; releasedKey?: string } = {};
+    if (!keys.has(h.paydayKey)) {
+      const to = target(h.paydayKey);
+      if (to !== null) patch.paydayKey = to;
+    }
+    if (h.releasedKey && !keys.has(h.releasedKey)) {
+      const to = target(h.releasedKey);
+      if (to !== null) patch.releasedKey = to;
+    }
+    if (patch.paydayKey || patch.releasedKey) {
+      await ctx.db.patch(h._id, patch);
+      moved += 1;
+    }
   }
   // The old reserve added to a payday that's gone moves with its days.
   if (

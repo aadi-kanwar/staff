@@ -5,8 +5,9 @@
  * to the 30th/31st) is paid on the 10th of the next month, so days 1–10 of
  * the current month are always worked but not yet paid: that is the
  * reserve. When moving:
- *  - each person's pay mode becomes "Monthly (10th)" from that month (the
- *    cycle running then is cut short and paid as usual);
+ *  - each person's pay mode becomes "Monthly (10th)": shorter cycles of that
+ *    month already paid (payday passed) stay; the rest of the month is paid
+ *    on the 10th of the next month;
  *  - the reserve still held for them (Joining Reserve and earlier reserve
  *    periods) is paid with their first monthly payday from that month;
  *  - people who join from then on have no Joining Reserve.
@@ -20,12 +21,12 @@ import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { writeAudit } from "./lib/audit";
-import { joinIndexFromRealDate } from "./lib/companyCalendar";
+import { DAYS_PER_MONTH, joinIndexFromRealDate } from "./lib/companyCalendar";
 import { type AppErrorData, appError } from "./lib/errors";
 import { adminMutation, adminQuery } from "./lib/functions";
-import { withMoneyCheck } from "./lib/moneyGuard";
-import type { Terms } from "./lib/payroll";
-import { termsOf, toTerms } from "./lib/staffData";
+import { CHECK_UPCOMING, withMoneyCheck } from "./lib/moneyGuard";
+import { computeSchedule, type Terms } from "./lib/payroll";
+import { engineInputFor, termsOf, toTerms } from "./lib/staffData";
 import { todayInIndia } from "./lib/time";
 import { applyTerms } from "./people";
 
@@ -86,7 +87,7 @@ async function moveStaff(
   staff: Doc<"staff">,
   from: string,
 ): Promise<number> {
-  const start = joinIndexFromRealDate(from);
+  const monthIndex = joinIndexFromRealDate(from);
   const docs = (await termsOf(ctx, staff._id)).sort(
     (a, b) => a.effectiveFromIndex - b.effectiveFromIndex,
   );
@@ -95,8 +96,28 @@ async function moveStaff(
     monthlySalary: t.monthlySalary,
     payMode: "monthly_10th",
   });
-  // Rows starting in or after that month become monthly; so does the row in
-  // force then, from that month (a new row, or the joining row itself).
+  // A shorter cycle (16-day or custom) whose payday in that month has
+  // already come stays as it is (paid as usual); monthly pay starts the day
+  // after the last one, so the rest of the month (and the Joining Reserve,
+  // once added) is paid on the 10th of the next month. None yet: monthly
+  // from the 1st, the cycle running then cut short.
+  const current = computeSchedule({
+    ...(await engineInputFor(ctx, staff, todayInIndia(), CHECK_UPCOMING)),
+    rollingFrom: null,
+  });
+  const endsInMonth = current.paydays
+    .filter(
+      (p) =>
+        p.payMode !== "monthly_10th" &&
+        p.paydayIndex <= current.todayIndex &&
+        p.cycleEndIndex >= monthIndex &&
+        p.cycleEndIndex < monthIndex + DAYS_PER_MONTH,
+    )
+    .map((p) => p.cycleEndIndex);
+  const start =
+    endsInMonth.length > 0 ? Math.max(...endsInMonth) + 1 : monthIndex;
+  // Rows from then on become monthly; so does the row in force then, from
+  // that day (a new row, or that row itself).
   const kept = docs.filter((d) => d.effectiveFromIndex < start);
   const later = docs.filter((d) => d.effectiveFromIndex >= start);
   const atStart = kept.at(-1);

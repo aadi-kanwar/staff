@@ -71,6 +71,19 @@ export async function overridesOf(ctx: DbCtx, staffId: Id<"staff">) {
     .collect();
 }
 
+/** Money held back from a staff member's paydays. */
+export async function holdBacksOf(ctx: DbCtx, staffId: Id<"staff">) {
+  return await ctx.db
+    .query("holdBacks")
+    .withIndex("by_staff", (q) => q.eq("staffId", staffId))
+    .collect();
+}
+
+/** Attendance can be marked for them on `date` (working, and their pay isn't on hold). */
+export function markable(staff: Doc<"staff">, date: string): boolean {
+  return worksOn(staff, date) && staff.payHeldSince === undefined;
+}
+
 /** Everything the payroll engine needs for one person. */
 export async function engineInputFor(
   ctx: DbCtx,
@@ -78,15 +91,23 @@ export async function engineInputFor(
   today = todayInIndia(),
   upcoming?: number,
 ): Promise<EngineInput> {
-  const [terms, attendance, adjustments, payments, periods, overrides] =
-    await Promise.all([
-      termsOf(ctx, staff._id),
-      attendanceOf(ctx, staff._id),
-      adjustmentsOf(ctx, staff._id),
-      paymentsOf(ctx, staff._id),
-      reservePeriodsOf(ctx, staff._id),
-      overridesOf(ctx, staff._id),
-    ]);
+  const [
+    terms,
+    attendance,
+    adjustments,
+    payments,
+    periods,
+    overrides,
+    holdBacks,
+  ] = await Promise.all([
+    termsOf(ctx, staff._id),
+    attendanceOf(ctx, staff._id),
+    adjustmentsOf(ctx, staff._id),
+    paymentsOf(ctx, staff._id),
+    reservePeriodsOf(ctx, staff._id),
+    overridesOf(ctx, staff._id),
+    holdBacksOf(ctx, staff._id),
+  ]);
   const byDate: Record<string, AttendanceStatus> = {};
   for (const row of attendance) byDate[row.date] = row.status;
   return {
@@ -132,6 +153,14 @@ export async function engineInputFor(
     upcoming,
     rollingFrom: staff.rollingFrom ?? null,
     reserveFoldKey: staff.reserveFoldKey ?? null,
+    holdBacks: holdBacks.map((h) => ({
+      id: h._id,
+      amount: h.amount,
+      paydayKey: h.paydayKey,
+      releasedKey: h.releasedKey,
+      note: h.note,
+    })),
+    payHeld: staff.payHeldSince !== undefined,
   };
 }
 

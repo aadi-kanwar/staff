@@ -7,7 +7,7 @@ import { CHECK_UPCOMING, dayLabel, withMoneyCheck } from "./lib/moneyGuard";
 import { loadStaff, scheduleFor } from "./lib/staffData";
 import { allSchedules, openPaydays, paydaysBetween } from "./lib/adminViews";
 import { appError } from "./lib/errors";
-import { isoDateSchema, noteSchema } from "./lib/inputRules";
+import { amountSchema, isoDateSchema, noteSchema } from "./lib/inputRules";
 import { todayInIndia } from "./lib/time";
 
 export const overview = adminQuery({
@@ -306,6 +306,192 @@ export const addReserve = adminMutation({
         paydayKey: args.paydayKey,
         amount: args.add ? schedule.oldReserveHeld : payday.reserveIncluded,
       },
+    });
+    return null;
+  },
+});
+
+/** Loads an active staff member (left: nothing can change). */
+async function activeStaff(
+  ctx: Parameters<typeof loadStaff>[0],
+  admin: Parameters<typeof loadStaff>[1],
+  staffId: Parameters<typeof loadStaff>[2],
+) {
+  const staff = await loadStaff(ctx, admin, staffId);
+  if (staff.status !== "active")
+    throw appError(
+      "CONFLICT",
+      "This person has left. Their record can't be changed.",
+    );
+  return staff;
+}
+
+/**
+ * "Hold pay": all their unpaid pay waits for a decision (each payday can
+ * still be released) and their attendance can't be marked. Off: back to normal.
+ */
+export const setPayHold = adminMutation({
+  args: { staffId: v.id("staff"), hold: v.boolean() },
+  handler: async (ctx, args) => {
+    const staff = await activeStaff(ctx, ctx.admin, args.staffId);
+    if (args.hold === (staff.payHeldSince !== undefined)) return null;
+    await ctx.db.patch(staff._id, {
+      payHeldSince: args.hold ? todayInIndia() : undefined,
+    });
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: args.hold ? "staff.pay_held" : "staff.pay_hold_removed",
+      entityType: "staff",
+      entityId: staff._id,
+      staffId: staff._id,
+      metadata: { since: staff.payHeldSince ?? null },
+    });
+    return null;
+  },
+});
+
+/**
+ * "Hold back": takes `amount` off a payday that isn't paid yet; it's owed
+ * again once added to a payout ("Add held back to payout"), else with the
+ * final settlement.
+ */
+export const holdBack = adminMutation({
+  args: {
+    staffId: v.id("staff"),
+    paydayKey: v.string(),
+    amount: v.number(),
+    note: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const staff = await activeStaff(ctx, ctx.admin, args.staffId);
+    const amount = amountSchema.safeParse(args.amount);
+    if (!amount.success)
+      throw appError("INVALID_INPUT", amount.error.issues[0].message);
+    const note = noteSchema.safeParse(args.note);
+    if (!note.success)
+      throw appError("INVALID_INPUT", note.error.issues[0].message);
+    const schedule = await scheduleFor(
+      ctx,
+      staff,
+      todayInIndia(),
+      CHECK_UPCOMING,
+    );
+    const payday = schedule.paydays.find((p) => p.key === args.paydayKey);
+    if (payday === undefined)
+      throw appError("NOT_FOUND", "That payday wasn't found.");
+    if (amount.data > payday.outstanding)
+      throw appError(
+        "INVALID_INPUT",
+        `At most ₹${payday.outstanding.toLocaleString("en-IN")} is left to pay on that payday.`,
+      );
+    const id = await withMoneyCheck(ctx, staff, () =>
+      ctx.db.insert("holdBacks", {
+        staffId: staff._id,
+        amount: amount.data,
+        note: note.data,
+        paydayKey: args.paydayKey,
+        createdBy: ctx.admin.userId,
+        createdAt: Date.now(),
+      }),
+    );
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: "hold_back.added",
+      entityType: "holdBacks",
+      entityId: id,
+      staffId: staff._id,
+      metadata: { paydayKey: args.paydayKey, amount: amount.data },
+    });
+    return id;
+  },
+});
+
+/** Removes money held back (not added to a payout yet): it's owed on its payday again. */
+export const removeHoldBack = adminMutation({
+  args: { holdBackId: v.id("holdBacks") },
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.holdBackId);
+    if (row === null) throw appError("NOT_FOUND");
+    const staff = await activeStaff(ctx, ctx.admin, row.staffId);
+    if (row.releasedKey)
+      throw appError(
+        "CONFLICT",
+        "It was added to a payout. Take it off that payout first.",
+      );
+    await withMoneyCheck(ctx, staff, () => ctx.db.delete(row._id));
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: "hold_back.removed",
+      entityType: "holdBacks",
+      entityId: row._id,
+      staffId: staff._id,
+      metadata: { paydayKey: row.paydayKey, amount: row.amount },
+    });
+    return null;
+  },
+});
+
+/**
+ * "Add held back to payout": everything held back and not paid yet is paid
+ * with this payday. `add: false` takes it off again (refused if that payday
+ * would then be overpaid).
+ */
+export const addHeldBack = adminMutation({
+  args: { staffId: v.id("staff"), paydayKey: v.string(), add: v.boolean() },
+  handler: async (ctx, args) => {
+    const staff = await activeStaff(ctx, ctx.admin, args.staffId);
+    const schedule = await scheduleFor(
+      ctx,
+      staff,
+      todayInIndia(),
+      CHECK_UPCOMING,
+    );
+    const payday = schedule.paydays.find((p) => p.key === args.paydayKey);
+    if (payday === undefined)
+      throw appError("NOT_FOUND", "That payday wasn't found.");
+    const rows = await ctx.db
+      .query("holdBacks")
+      .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
+      .collect();
+    const open = new Set(schedule.holdBacks.map((h) => h.id));
+    let amount = 0;
+    if (args.add) {
+      if (staff.lastWorkingDay !== undefined)
+        throw appError(
+          "CONFLICT",
+          "A last working day is set: it's paid with the final settlement.",
+        );
+      if (payday.status === "paid" || payday.status === "on_hold")
+        throw appError("CONFLICT", "Choose a payday that isn't paid yet.");
+      for (const r of rows)
+        if (open.has(r._id) && r.paydayKey !== args.paydayKey) {
+          await ctx.db.patch(r._id, { releasedKey: args.paydayKey });
+          amount += r.amount;
+        }
+      if (amount === 0)
+        throw appError("CONFLICT", "Nothing is held back for them.");
+    } else {
+      await withMoneyCheck(ctx, staff, async () => {
+        for (const r of rows)
+          if (r.releasedKey === args.paydayKey) {
+            await ctx.db.patch(r._id, { releasedKey: undefined });
+            amount += r.amount;
+          }
+      });
+      if (amount === 0)
+        throw appError("CONFLICT", "Nothing held back is on that payday.");
+    }
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: args.add ? "hold_back.paid" : "hold_back.unpaid",
+      entityType: "staff",
+      entityId: staff._id,
+      staffId: staff._id,
+      metadata: { paydayKey: args.paydayKey, amount },
     });
     return null;
   },

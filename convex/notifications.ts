@@ -31,7 +31,7 @@ import {
   notificationSettings,
   PLACEHOLDERS,
 } from "./lib/notificationText";
-import { scheduleFor, worksOn } from "./lib/staffData";
+import { markable, scheduleFor } from "./lib/staffData";
 import { TIMEZONE, todayInIndia } from "./lib/time";
 import { vNotificationSettings } from "./lib/validators";
 
@@ -348,7 +348,7 @@ export async function markingMessages(
         s._id === marker._id ||
         s.propertyId !== marker.propertyId ||
         s.status !== "active" ||
-        !worksOn(s, today)
+        !markable(s, today)
       )
         continue;
       const mark = await ctx.db

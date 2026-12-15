@@ -86,7 +86,7 @@ export default function AdminDashboard() {
           <Stat
             label="Pay on hold"
             value={formatINR(data.onHold.reduce((a, r) => a + r.amount, 0))}
-            hint={`${data.onHold.length} ${data.onHold.length === 1 ? "person" : "people"} who left · not in what's owed`}
+            hint={`${data.onHold.length} ${data.onHold.length === 1 ? "person" : "people"} · not in what's owed`}
             warn
           />
         ) : null}
@@ -138,7 +138,11 @@ export default function AdminDashboard() {
             </Button>
           }
         >
-          {h.lastWorkingDay ? `Left on ${formatDay(h.lastWorkingDay)}. ` : ""}
+          {h.payHeldSince
+            ? `Pay on hold since ${formatDay(h.payHeldSince)}. `
+            : h.lastWorkingDay
+              ? `Left on ${formatDay(h.lastWorkingDay)}. `
+              : ""}
           Release their pay, or set what to pay (or nothing).
         </Banner>
       ))}

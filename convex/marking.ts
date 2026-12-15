@@ -11,7 +11,7 @@ import { addRealDays, fromRealDate } from "./lib/companyCalendar";
 import { appError } from "./lib/errors";
 import { markerMutation, markerQuery } from "./lib/functions";
 import { isoDateSchema } from "./lib/inputRules";
-import { worksOn } from "./lib/staffData";
+import { markable } from "./lib/staffData";
 import { todayInIndia } from "./lib/time";
 import { vAttendanceStatus } from "./lib/validators";
 import type { Doc } from "./_generated/dataModel";
@@ -49,7 +49,7 @@ async function colleagues(
     .collect();
   return rows
     .filter(
-      (s) => s._id !== self._id && s.status === "active" && worksOn(s, date),
+      (s) => s._id !== self._id && s.status === "active" && markable(s, date),
     )
     .sort((a, b) => a.name.localeCompare(b.name));
 }

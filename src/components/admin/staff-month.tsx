@@ -32,11 +32,17 @@ export function StaffMonth({
   const [editing, setEditing] = useState<CalendarDay | null>(null);
   const today = todayIn();
   if (data === undefined) return <LoadingState rows={3} />;
-  const editable = data.staff.status === "active";
+  const editable = data.staff.status === "active" && !data.staff.payHeld;
   return (
     <Card>
       <CardBody className="flex flex-col gap-4">
         <AttendanceSummary counts={data.counts} unmarked={data.unmarked} />
+        {data.staff.payHeld ? (
+          <p className="text-sm text-warning">
+            Their pay is on hold, so attendance can&apos;t be marked. Take the
+            hold off (Paydays tab) to mark it.
+          </p>
+        ) : null}
         {data.unmarked > 0 ? (
           <p className="text-sm text-warning">
             Unmarked past days (?) count as Present for pay. Tap one to mark it.

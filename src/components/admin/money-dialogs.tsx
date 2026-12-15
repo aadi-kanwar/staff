@@ -75,6 +75,8 @@ export function RecordPaymentDialog({
   trigger = "Record payment",
   reserveToAdd = 0,
   reserveAdded = 0,
+  heldBackToAdd = 0,
+  heldBackPaid = 0,
 }: {
   staffId: Id<"staff">;
   paydayKey: string;
@@ -85,6 +87,10 @@ export function RecordPaymentDialog({
   reserveToAdd?: number;
   /** The old reserve already added to this payout (it can be taken off). */
   reserveAdded?: number;
+  /** Money held back on other paydays, which can be added to this payout. */
+  heldBackToAdd?: number;
+  /** Money held back earlier, already added to this payout (it can be taken off). */
+  heldBackPaid?: number;
 }) {
   const record = useMutation(api.payments.record);
   const addReserve = useMutation(api.paydays.addReserve);
@@ -100,6 +106,25 @@ export function RecordPaymentDialog({
         add
           ? `Reserve ${formatINR(reserveToAdd)} added to this payout.`
           : "Reserve taken off this payout.",
+      );
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setReserveBusy(false);
+    }
+  };
+  const addHeldBack = useMutation(api.paydays.addHeldBack);
+  const changeHeldBack = async (add: boolean) => {
+    setReserveBusy(true);
+    setError(null);
+    try {
+      await addHeldBack({ staffId, paydayKey, add });
+      const change = add ? heldBackToAdd : -heldBackPaid;
+      setAmount((a) => String(Math.max(Number(a || 0) + change, 0)));
+      toast.success(
+        add
+          ? `Held back ${formatINR(heldBackToAdd)} added to this payout.`
+          : "Held back money taken off this payout.",
       );
     } catch (e) {
       setError(friendlyError(e));
@@ -201,6 +226,40 @@ export function RecordPaymentDialog({
                 onClick={() => changeReserve(false)}
               >
                 Take reserve off
+              </Button>
+            </div>
+          ) : null}
+          {heldBackToAdd > 0 ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle px-3 py-2 text-sm">
+              <span>
+                Held back: <strong>{formatINR(heldBackToAdd)}</strong>. Add it
+                to this payout to pay it now.
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                className="self-start"
+                loading={reserveBusy}
+                onClick={() => changeHeldBack(true)}
+              >
+                Add held back to payout
+              </Button>
+            </div>
+          ) : null}
+          {heldBackPaid > 0 ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle px-3 py-2 text-sm">
+              <span>
+                Includes money held back earlier:{" "}
+                <strong>{formatINR(heldBackPaid)}</strong>.
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                className="self-start"
+                loading={reserveBusy}
+                onClick={() => changeHeldBack(false)}
+              >
+                Take held back off
               </Button>
             </div>
           ) : null}

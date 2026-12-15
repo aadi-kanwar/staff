@@ -47,6 +47,17 @@ export function PaydayBreakdown({ row }: { row: PaydayRow }) {
           },
         ]
       : []),
+    ...(row.heldBack > 0
+      ? [{ label: "Held back (paid later)", value: formatINR(-row.heldBack) }]
+      : []),
+    ...(row.heldBackPaid > 0
+      ? [
+          {
+            label: "Held back earlier, paid now",
+            value: formatINR(row.heldBackPaid, { signed: true }),
+          },
+        ]
+      : []),
     ...(row.bonus > 0
       ? [{ label: "Bonus", value: formatINR(row.bonus, { signed: true }) }]
       : []),

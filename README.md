@@ -201,10 +201,15 @@ from the 1st of a month you choose (up to 2 months back). After that:
 - A month's salary (1st to the 30th/31st) is paid on the 10th of the next
   month. Days 1–10 of a month are worked but not paid yet: that is the
   reserve, from the 10th of that month until the 10th of the next.
-- On the move, each person's pay mode becomes Monthly (10th) from that month
-  (a 16-day or custom cycle running then ends the day before, paid as
-  usual). Nothing already recorded changes: payments, adjustments and past
-  records stay as they are.
+- On the move, each person's pay mode becomes Monthly (10th). 16-day or
+  custom cycles of that month whose payday has already come stay as they are
+  (paid as usual); the rest of the month is paid on the 10th of the next
+  month. E.g. paid to the 12th → 13th–30th on the 10th; paid on the 25th →
+  26th–30th on the 10th. (No such payday yet: monthly from the 1st, the
+  cycle running then cut short.) Press it in that month, after the last
+  shorter payday you want to keep. Their rolling reserve starts with days
+  1–10 of the next month. Nothing already recorded changes: payments,
+  adjustments and past records stay as they are.
 - A Joining Reserve still held (and reserve periods from before the move)
   stays held, shown on its own under **Reserves held** (Dashboard, Payroll,
   the person's Paydays tab), never as due or overdue. When paying them,
@@ -213,13 +218,23 @@ from the 1st of a month you choose (up to 2 months back). After that:
 - People who join afterwards have no Joining Reserve and no reserve in the
   month they join; theirs starts with days 1–10 of the next month. Only
   Monthly (10th) can be chosen for anyone from then on.
-- To keep some of the reserve back, add a deduction to that payday before
-  paying (Reserve tab → Deduct before paying).
+- To keep some of it back, **Hold back** an amount from a payday before
+  paying (Paydays tab, or Reserve tab → Hold back before paying). It stays
+  owed, listed under **Reserves held**; pay it later with **Add held back to
+  payout** in the payment dialog, or it's paid with the final settlement.
+  Remove a hold back to owe it on its payday again.
 - When someone leaves, their pay that falls due after their last working day
   is **on hold**: not counted as owed and not in payday reminders. Release
   each payday to pay it, or use Edit to set a smaller amount or ₹0 with a
   reason. The dashboard lists everyone with pay on hold.
 - Reserve payouts and later reserve periods still work as before.
+
+**Hold pay** (Paydays tab, anyone, rolling reserve or not): for someone who
+stopped coming without notice. Every payday not fully paid goes on hold (not
+owed, no reminders; single paydays can still be released), and their
+attendance can't be marked (they're left out of the attendance grids and
+reminders). **Take hold off** goes back to normal. Once you know their last
+day, set it.
 
 The month can't be changed once started; individual salary rows can still be
 edited (monthly only from that month on).

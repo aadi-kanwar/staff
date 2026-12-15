@@ -56,6 +56,12 @@ export type AuditAction =
   | "rolling_reserve.started"
   | "rolling_reserve.staff_moved"
   | "rolling_reserve.undone"
+  | "staff.pay_held"
+  | "staff.pay_hold_removed"
+  | "hold_back.added"
+  | "hold_back.removed"
+  | "hold_back.paid"
+  | "hold_back.unpaid"
   | "reserve.added_to_payout"
   | "reserve.removed_from_payout";
 

@@ -8,7 +8,7 @@ import {
   paydaysBetween,
 } from "./lib/adminViews";
 import type { Schedule } from "./lib/payroll";
-import { allStaff, worksOn } from "./lib/staffData";
+import { allStaff, markable } from "./lib/staffData";
 import { todayInIndia } from "./lib/time";
 
 function rollingSummary(entries: { schedule: Schedule }[]) {
@@ -32,7 +32,7 @@ export const summary = adminQuery({
     const today = todayInIndia();
     const entries = await allSchedules(ctx, ctx.admin, today);
     const working = entries.filter(
-      ({ staff }) => staff.status === "active" && worksOn(staff, today),
+      ({ staff }) => staff.status === "active" && markable(staff, today),
     );
     let marked = 0;
     for (const { staff } of working) {
@@ -73,12 +73,16 @@ export const summary = adminQuery({
       overdue: open.filter((r) => r.overdue),
       totalOwed: entries.reduce((a, { schedule }) => a + schedule.pending, 0),
       /** Every reserve still held for active staff: the Joining Reserve
-       *  (unless paid out early) plus later reserve periods. */
+       *  (unless paid out early), later reserve periods, money held back
+       *  and the rolling reserve. */
       reservesHeld: entries
         .filter(({ staff }) => staff.status === "active")
         .reduce(
           (a, { schedule }) =>
-            a + schedule.heldReserve + (schedule.rolling?.amount ?? 0),
+            a +
+            schedule.heldReserve +
+            schedule.heldBack +
+            (schedule.rolling?.amount ?? 0),
           0,
         ),
       /** Rolling reserve (days 1–10 of a month, paid on the next 10th): its dates and total. */
@@ -91,6 +95,8 @@ export const summary = adminQuery({
           name: staff.name,
           amount: schedule.onHold,
           lastWorkingDay: staff.lastWorkingDay ?? null,
+          /** "Hold pay" is on (else: a leaver's pay). */
+          payHeldSince: staff.payHeldSince ?? null,
         })),
       activeStaff: entries.filter(({ staff }) => staff.status === "active")
         .length,
