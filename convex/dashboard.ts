@@ -7,8 +7,24 @@ import {
   openPaydays,
   paydaysBetween,
 } from "./lib/adminViews";
+import type { Schedule } from "./lib/payroll";
 import { allStaff, worksOn } from "./lib/staffData";
 import { todayInIndia } from "./lib/time";
+
+function rollingSummary(entries: { schedule: Schedule }[]) {
+  const rows = entries.flatMap(({ schedule }) =>
+    schedule.rolling ? [schedule.rolling] : [],
+  );
+  if (rows.length === 0) return null;
+  const first = rows[0];
+  return {
+    from: first.startDate,
+    to: first.endDate,
+    paidOn: first.dueDate,
+    total: rows.reduce((a, r) => a + r.amount, 0),
+    people: rows.length,
+  };
+}
 
 export const summary = adminQuery({
   args: {},
@@ -54,7 +70,22 @@ export const summary = adminQuery({
        *  (unless paid out early) plus later reserve periods. */
       reservesHeld: entries
         .filter(({ staff }) => staff.status === "active")
-        .reduce((a, { schedule }) => a + schedule.heldReserve, 0),
+        .reduce(
+          (a, { schedule }) =>
+            a + schedule.heldReserve + (schedule.rolling?.amount ?? 0),
+          0,
+        ),
+      /** Rolling reserve (days 1–10 of a month, paid on the next 10th): its dates and total. */
+      rolling: rollingSummary(entries),
+      /** Leavers' pay kept on hold until decided. */
+      onHold: entries
+        .filter(({ schedule }) => schedule.onHold > 0)
+        .map(({ staff, schedule }) => ({
+          staffId: staff._id,
+          name: staff.name,
+          amount: schedule.onHold,
+          lastWorkingDay: staff.lastWorkingDay ?? null,
+        })),
       activeStaff: entries.filter(({ staff }) => staff.status === "active")
         .length,
       /** People who asked to change where their salary is paid. */

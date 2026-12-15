@@ -127,8 +127,10 @@ export async function engineInputFor(
       dueDate: o.dueDate,
       amount: o.amount,
       note: o.note,
+      release: o.release,
     })),
     upcoming,
+    rollingFrom: staff.rollingFrom ?? null,
   };
 }
 

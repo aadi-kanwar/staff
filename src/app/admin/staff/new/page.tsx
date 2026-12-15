@@ -66,18 +66,24 @@ export default function NewStaffPage() {
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
+  // Under the rolling reserve everyone is paid monthly (10th).
+  const rolling = useQuery(api.rollingReserve.status, {});
+  const rollingOn = Boolean(rolling?.from);
+  const payMode: PayMode | "" = rollingOn ? "monthly_10th" : form.payMode;
   const salary = Number(form.monthlySalary);
   const preview = useQuery(
     api.people.previewOpening,
-    form.payMode && salary > 0 && /^\d{4}-\d{2}-\d{2}$/.test(form.joinDate)
+    payMode && salary > 0 && /^\d{4}-\d{2}-\d{2}$/.test(form.joinDate)
       ? {
           joinDate: form.joinDate,
           monthlySalary: salary,
-          ...payModeArgs({ ...form, payMode: form.payMode }),
+          ...payModeArgs({ ...form, payMode }),
         }
       : "skip",
   );
   const past = preview && !Array.isArray(preview) ? preview.past : [];
+  const hasJoiningReserve =
+    !preview || Array.isArray(preview) || preview.hasJoiningReserve;
 
   function validate(): Errors {
     const e: Errors = {};
@@ -91,8 +97,8 @@ export default function NewStaffPage() {
     if (!form.joinDate) e.joinDate = "Choose the joining date.";
     if (!Number.isInteger(salary) || salary <= 0)
       e.monthlySalary = "Enter the monthly salary in whole rupees.";
-    if (!form.payMode) e.payMode = "Choose the pay mode.";
-    if (form.payMode === "custom") {
+    if (!payMode) e.payMode = "Choose the pay mode.";
+    if (payMode === "custom") {
       const days = Number(form.cycleDays);
       const delay = Number(form.payDelayDays || 0);
       if (!Number.isInteger(days) || days < 1 || days > 90)
@@ -101,6 +107,7 @@ export default function NewStaffPage() {
         e.payMode = "The payday can be 0 to 30 days after the cycle ends.";
     }
     if (
+      hasJoiningReserve &&
       form.reserveStatus === "forfeited" &&
       form.reserveForfeitReason.trim().length < 3
     )
@@ -147,11 +154,11 @@ export default function NewStaffPage() {
               department: form.department,
               joinDate: form.joinDate,
               monthlySalary: salary,
-              ...payModeArgs({ ...form, payMode: form.payMode as PayMode }),
+              ...payModeArgs({ ...form, payMode: payMode as PayMode }),
               paidUpToIndex: form.paidUpTo ? Number(form.paidUpTo) : undefined,
-              reserveStatus: form.reserveStatus,
+              reserveStatus: hasJoiningReserve ? form.reserveStatus : "held",
               reserveForfeitReason:
-                form.reserveStatus === "forfeited"
+                hasJoiningReserve && form.reserveStatus === "forfeited"
                   ? form.reserveForfeitReason
                   : undefined,
               opening: form.openingType
@@ -295,32 +302,46 @@ export default function NewStaffPage() {
                 />
               )}
             </Field>
-            <PayModeFields
-              idPrefix="payMode"
-              placeholder="Choose…"
-              hint="Never shown to the staff member."
-              error={errors.payMode}
-              value={{
-                payMode: form.payMode,
-                cycleDays: form.cycleDays,
-                payDelayDays: form.payDelayDays,
-              }}
-              onChange={(next) =>
-                setForm((f) => ({
-                  ...f,
-                  payMode: next.payMode,
-                  cycleDays: next.cycleDays,
-                  payDelayDays: next.payDelayDays,
-                }))
-              }
-            />
+            {rollingOn ? (
+              <p className="text-sm text-foreground-secondary sm:col-span-2">
+                Pay mode: <strong>monthly</strong>, each month paid on the
+                10th of the next. Everyone is paid this way under the rolling
+                reserve.
+              </p>
+            ) : (
+              <PayModeFields
+                idPrefix="payMode"
+                placeholder="Choose…"
+                hint="Never shown to the staff member."
+                error={errors.payMode}
+                value={{
+                  payMode: form.payMode,
+                  cycleDays: form.cycleDays,
+                  payDelayDays: form.payDelayDays,
+                }}
+                onChange={(next) =>
+                  setForm((f) => ({
+                    ...f,
+                    payMode: next.payMode,
+                    cycleDays: next.cycleDays,
+                    payDelayDays: next.payDelayDays,
+                  }))
+                }
+              />
+            )}
             {preview && !Array.isArray(preview) ? (
               <p className="text-sm text-foreground-secondary sm:col-span-2">
-                Joining Reserve:{" "}
-                <strong className="tabular">
-                  {formatINR(preview.reserveAmount)}
-                </strong>{" "}
-                (if no absences in the first days).
+                {preview.hasJoiningReserve ? (
+                  <>
+                    Joining Reserve:{" "}
+                    <strong className="tabular">
+                      {formatINR(preview.reserveAmount)}
+                    </strong>{" "}
+                    (if no absences in the first days).
+                  </>
+                ) : (
+                  "No Joining Reserve: paid from the first day. Their reserve starts next month (days 1–10)."
+                )}
                 {preview.next
                   ? ` Next payday ${formatDay(preview.next.date)}: ${formatINR(preview.next.net)}.`
                   : ""}
@@ -363,29 +384,31 @@ export default function NewStaffPage() {
                 </NativeSelect>
               )}
             </Field>
-            <Field
-              id="reserveStatus"
-              label="Joining Reserve"
-              error={errors.reserveStatus}
-            >
-              {(p) => (
-                <NativeSelect
-                  {...p}
-                  value={form.reserveStatus}
-                  onChange={(e) =>
-                    set(
-                      "reserveStatus",
-                      e.target.value as typeof form.reserveStatus,
-                    )
-                  }
-                >
-                  <option value="held">Held (usual)</option>
-                  <option value="released">Already paid out</option>
-                  <option value="forfeited">Forfeited</option>
-                </NativeSelect>
-              )}
-            </Field>
-            {form.reserveStatus === "forfeited" ? (
+            {hasJoiningReserve ? (
+              <Field
+                id="reserveStatus"
+                label="Joining Reserve"
+                error={errors.reserveStatus}
+              >
+                {(p) => (
+                  <NativeSelect
+                    {...p}
+                    value={form.reserveStatus}
+                    onChange={(e) =>
+                      set(
+                        "reserveStatus",
+                        e.target.value as typeof form.reserveStatus,
+                      )
+                    }
+                  >
+                    <option value="held">Held (usual)</option>
+                    <option value="released">Already paid out</option>
+                    <option value="forfeited">Forfeited</option>
+                  </NativeSelect>
+                )}
+              </Field>
+            ) : null}
+            {hasJoiningReserve && form.reserveStatus === "forfeited" ? (
               <Field
                 id="reason"
                 label="Reason for forfeiting"

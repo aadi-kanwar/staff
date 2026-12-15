@@ -176,7 +176,7 @@ export default function PayrollPage() {
           label={`Pending in ${monthName}`}
           value={formatINR(data.month.pending)}
           warn={data.month.pending > 0}
-          hint={`${data.month.tickets - data.month.paidTickets} not fully paid`}
+          hint={`${data.month.tickets - data.month.paidTickets} not fully paid${data.month.onHold > 0 ? ` · ${formatINR(data.month.onHold)} on hold (people who left)` : ""}`}
         />
         <Stat
           label={`Paid in ${monthName}`}

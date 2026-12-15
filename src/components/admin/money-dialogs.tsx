@@ -206,16 +206,20 @@ export function AddAdjustmentDialog({
   targets,
   defaultTarget,
   defaultKey,
+  defaultType = "bonus",
+  triggerLabel = "Add adjustment",
 }: {
   staffId: Id<"staff">;
   targets: Target[];
   defaultTarget: string | null;
   defaultKey?: string;
+  defaultType?: "advance" | "deduction" | "bonus";
+  triggerLabel?: string;
 }) {
   const add = useMutation(api.adjustments.add);
   const [open, setOpen] = useState(false);
   const initial = () => ({
-    type: "bonus" as "advance" | "deduction" | "bonus",
+    type: defaultType as "advance" | "deduction" | "bonus",
     amount: "",
     note: "",
     date: todayIn(),
@@ -238,7 +242,7 @@ export function AddAdjustmentDialog({
       <DialogTrigger asChild>
         <Button variant="secondary" disabled={targets.length === 0}>
           <Icon icon={Plus} />
-          Add adjustment
+          {triggerLabel}
         </Button>
       </DialogTrigger>
       <DialogContent

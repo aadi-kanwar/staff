@@ -50,7 +50,11 @@ export type AuditAction =
   | "past_record.added"
   | "past_record.removed"
   | "past_record.updated"
-  | "migration.past_entries_converted";
+  | "migration.past_entries_converted"
+  | "payday.hold_released"
+  | "payday.held"
+  | "rolling_reserve.started"
+  | "rolling_reserve.staff_moved";
 
 /**
  * Appends one entry to the admin audit log. Never put passwords, tokens or

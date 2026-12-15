@@ -114,11 +114,19 @@ function StaffDetail() {
         />
         <Stat
           label="Reserve held"
-          value={formatINR(schedule.heldReserve)}
+          value={formatINR(
+            schedule.heldReserve + (schedule.rolling?.amount ?? 0),
+          )}
           hint={
-            schedule.reservePeriods.length > 0
-              ? "all reserves"
-              : `Joining Reserve, ${profile.reserveStatus}`
+            schedule.rolling
+              ? `rolling: ${formatDay(schedule.rolling.startDate, "d")}–${formatDay(schedule.rolling.endDate, "d MMM")}${schedule.heldReserve > 0 ? " + other reserves" : ""}`
+              : schedule.onHold > 0
+                ? `${formatINR(schedule.onHold)} pay on hold`
+                : schedule.reservePeriods.length > 0
+                  ? "all reserves"
+                  : schedule.reserve.exists
+                    ? `Joining Reserve, ${profile.reserveStatus}`
+                    : "none"
           }
         />
       </dl>

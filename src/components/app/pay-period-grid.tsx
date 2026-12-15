@@ -127,7 +127,10 @@ export function PayPeriodGrid({
   selectedId,
   onSelect,
   pastRecords = [],
+  rollingReserve = null,
 }: {
+  /** Rolling reserve: days 1–10 of a month, part of that month's pay period (outlined). */
+  rollingReserve?: { from: string; to: string } | null;
   /** Past payment records: their days are outlined (and shaded where there's no pay period). */
   pastRecords?: PastRecordMark[];
   periods: CalendarPeriod[];
@@ -154,7 +157,7 @@ export function PayPeriodGrid({
   const lastDate = periods.at(-1)?.to ?? today;
   // Up to 2 months before joining (earlier still if a past record goes back further).
   const firstMonth = [
-    addMonths(reserves[0].from.slice(0, 7), -2),
+    addMonths((reserves[0]?.from ?? periods[0]?.from ?? today).slice(0, 7), -2),
     ...pastRecords.map((r) => r.from.slice(0, 7)),
   ].sort()[0];
   const lastMonth = (lastDate > today ? lastDate : today).slice(0, 7);
@@ -275,10 +278,14 @@ export function PayPeriodGrid({
               ? `. Payday for ${formatDay(pays.from, "d MMM")} to ${formatDay(pays.to, "d MMM")}: ${PERIOD_STATE_TEXT[pays.state]}`
               : "";
             const records = recordsOn(date);
+            const inRolling =
+              rollingReserve !== null &&
+              date >= rollingReserve.from &&
+              date <= rollingReserve.to;
             const recordLabel = records.length
               ? `. Past payment recorded: ${records.map((r) => formatINR(r.total)).join(", ")}`
               : "";
-            const fullLabel = `${label}${paydayLabel}${recordLabel}${absence ? `. Marked ${ABSENCE_TEXT[absence]}` : ""}`;
+            const fullLabel = `${label}${inRolling ? ". Reserve days (paid with this month's salary)" : ""}${paydayLabel}${recordLabel}${absence ? `. Marked ${ABSENCE_TEXT[absence]}` : ""}`;
             const body = (
               <>
                 <span
@@ -333,6 +340,9 @@ export function PayPeriodGrid({
               date === today && "ring-2 ring-foreground ring-inset",
               records.length > 0 &&
                 "outline-2 -outline-offset-4 outline-success outline-dashed",
+              inRolling &&
+                records.length === 0 &&
+                "outline-2 -outline-offset-4 outline-foreground-secondary outline-dotted",
               isSelected && "shadow-[inset_0_-3px_0_currentColor]",
             );
             return (
@@ -375,6 +385,15 @@ export function PayPeriodGrid({
           </Legend>
           <Legend className={PERIOD_TONE.upcoming}>Later</Legend>
           <Legend className={PERIOD_TONE.reserve}>Reserve</Legend>
+          {rollingReserve ? (
+            <li className="flex items-center gap-1.5">
+              <span
+                className="size-3.5 rounded-sm outline-2 -outline-offset-2 outline-foreground-secondary outline-dotted"
+                aria-hidden="true"
+              />
+              Reserve days (paid with the month)
+            </li>
+          ) : null}
           {pastRecords.length > 0 ? (
             <li className="flex items-center gap-1.5">
               <span

@@ -36,6 +36,10 @@ export function paydayRow(staff: Doc<"staff">, p: Payday, today: string) {
     bonus: p.bonus,
     deduction: p.deduction,
     advance: p.advance,
+    /** Reserve held before the move to the rolling reserve, paid with this payday. */
+    reserveIncluded: Math.round(p.reserveIncluded),
+    /** A leaver's payday that waits for the admin's decision (rolling reserve). */
+    holdable: p.holdable,
     net: p.net,
     /** Before any admin change to the payday. */
     computedNet: p.computedNet,
@@ -45,7 +49,7 @@ export function paydayRow(staff: Doc<"staff">, p: Payday, today: string) {
     paid: p.paid,
     outstanding: p.outstanding,
     status: p.status,
-    overdue: p.dueDate < today && p.outstanding > 0,
+    overdue: p.dueDate < today && p.outstanding > 0 && p.status !== "on_hold",
   };
 }
 
@@ -170,7 +174,15 @@ export async function paydaysBetween(
   );
   const rows: (PaydayRow | SettlementRow)[] = [];
   const owedNow: (PaydayRow | SettlementRow)[] = [];
-  const figures = { due: 0, pending: 0, paid: 0, tickets: 0, paidTickets: 0 };
+  const figures = {
+    due: 0,
+    pending: 0,
+    paid: 0,
+    tickets: 0,
+    paidTickets: 0,
+    /** Leavers' pay on hold (any date): not counted as pending until released. */
+    onHold: 0,
+  };
   const inMonth = (d: string) => d >= month.start && d <= month.end;
   for (const staff of await allStaff(ctx, admin)) {
     const schedule = await scheduleFor(ctx, staff, today, upcoming);
@@ -179,12 +191,15 @@ export async function paydaysBetween(
     );
     if (schedule.settlement && schedule.settlement.extrasNet !== 0)
       lines.push(settlementRow(staff, schedule, today));
+    figures.onHold += schedule.onHold;
     for (const row of lines) {
+      const held = row.status === "on_hold";
       if (row.dueDate >= from && row.dueDate <= to) rows.push(row);
-      if (row.dueDate <= today && row.outstanding > 0) owedNow.push(row);
+      if (row.dueDate <= today && row.outstanding > 0 && !held)
+        owedNow.push(row);
       if (inMonth(row.dueDate)) {
         figures.due += row.net;
-        figures.pending += Math.max(row.outstanding, 0);
+        if (!held) figures.pending += Math.max(row.outstanding, 0);
         figures.tickets += 1;
         if (row.outstanding <= 0) figures.paidTickets += 1;
       }

@@ -8,11 +8,6 @@
  * @module
  */
 
-import type {
-  ApiFromModules,
-  FilterApi,
-  FunctionReference,
-} from "convex/server";
 import type * as access from "../access.js";
 import type * as adjustments from "../adjustments.js";
 import type * as admins from "../admins.js";
@@ -31,7 +26,9 @@ import type * as lib_errors from "../lib/errors.js";
 import type * as lib_functions from "../lib/functions.js";
 import type * as lib_hubSync from "../lib/hubSync.js";
 import type * as lib_inputRules from "../lib/inputRules.js";
+import type * as lib_loginLength from "../lib/loginLength.js";
 import type * as lib_money from "../lib/money.js";
+import type * as lib_moneyGuard from "../lib/moneyGuard.js";
 import type * as lib_notificationText from "../lib/notificationText.js";
 import type * as lib_payout from "../lib/payout.js";
 import type * as lib_payroll from "../lib/payroll.js";
@@ -51,6 +48,7 @@ import type * as payoutRequests from "../payoutRequests.js";
 import type * as people from "../people.js";
 import type * as push from "../push.js";
 import type * as reports from "../reports.js";
+import type * as rollingReserve from "../rollingReserve.js";
 import type * as seed from "../seed.js";
 import type * as setup from "../setup.js";
 import type * as sso from "../sso.js";
@@ -58,14 +56,12 @@ import type * as ssoNode from "../ssoNode.js";
 import type * as staff from "../staff.js";
 import type * as users from "../users.js";
 
-/**
- * A utility for referencing Convex functions in your app's API.
- *
- * Usage:
- * ```js
- * const myFunctionReference = api.myModule.myFunction;
- * ```
- */
+import type {
+  ApiFromModules,
+  FilterApi,
+  FunctionReference,
+} from "convex/server";
+
 declare const fullApi: ApiFromModules<{
   access: typeof access;
   adjustments: typeof adjustments;
@@ -85,7 +81,9 @@ declare const fullApi: ApiFromModules<{
   "lib/functions": typeof lib_functions;
   "lib/hubSync": typeof lib_hubSync;
   "lib/inputRules": typeof lib_inputRules;
+  "lib/loginLength": typeof lib_loginLength;
   "lib/money": typeof lib_money;
+  "lib/moneyGuard": typeof lib_moneyGuard;
   "lib/notificationText": typeof lib_notificationText;
   "lib/payout": typeof lib_payout;
   "lib/payroll": typeof lib_payroll;
@@ -105,6 +103,7 @@ declare const fullApi: ApiFromModules<{
   people: typeof people;
   push: typeof push;
   reports: typeof reports;
+  rollingReserve: typeof rollingReserve;
   seed: typeof seed;
   setup: typeof setup;
   sso: typeof sso;
@@ -112,11 +111,31 @@ declare const fullApi: ApiFromModules<{
   staff: typeof staff;
   users: typeof users;
 }>;
+
+/**
+ * A utility for referencing Convex functions in your app's public API.
+ *
+ * Usage:
+ * ```js
+ * const myFunctionReference = api.myModule.myFunction;
+ * ```
+ */
 export declare const api: FilterApi<
   typeof fullApi,
   FunctionReference<any, "public">
 >;
+
+/**
+ * A utility for referencing Convex functions in your app's internal API.
+ *
+ * Usage:
+ * ```js
+ * const myFunctionReference = internal.myModule.myFunction;
+ * ```
+ */
 export declare const internal: FilterApi<
   typeof fullApi,
   FunctionReference<any, "internal">
 >;
+
+export declare const components: {};

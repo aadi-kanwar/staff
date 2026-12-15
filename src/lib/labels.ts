@@ -1,6 +1,10 @@
 import type { AttendanceStatus } from "@convex/lib/payroll";
 
-export const ATTENDANCE_OPTIONS: { value: AttendanceStatus; label: string; short: string }[] = [
+export const ATTENDANCE_OPTIONS: {
+  value: AttendanceStatus;
+  label: string;
+  short: string;
+}[] = [
   { value: "present", label: "Present", short: "P" },
   { value: "absent", label: "Absent", short: "A" },
   { value: "half_day", label: "Half-day", short: "H" },
@@ -8,10 +12,9 @@ export const ATTENDANCE_OPTIONS: { value: AttendanceStatus; label: string; short
   { value: "week_off", label: "Week-off", short: "W" },
 ];
 
-export const ATTENDANCE_LABEL = Object.fromEntries(ATTENDANCE_OPTIONS.map((o) => [o.value, o.label])) as Record<
-  AttendanceStatus,
-  string
->;
+export const ATTENDANCE_LABEL = Object.fromEntries(
+  ATTENDANCE_OPTIONS.map((o) => [o.value, o.label]),
+) as Record<AttendanceStatus, string>;
 
 /** Token classes per status (backgrounds are the subtle semantic tokens; text always has a label too). */
 export const ATTENDANCE_TONE: Record<AttendanceStatus, string> = {
@@ -27,6 +30,7 @@ export const PAYDAY_STATUS_LABEL = {
   due: "Due",
   partially_paid: "Part paid",
   paid: "Paid",
+  on_hold: "On hold",
 } as const;
 
 export const PAYMENT_MODE_LABEL: Record<string, string> = {
@@ -36,4 +40,8 @@ export const PAYMENT_MODE_LABEL: Record<string, string> = {
   opening: "Before the app",
 };
 
-export const ADJUSTMENT_LABEL = { advance: "Advance", deduction: "Deduction", bonus: "Bonus" } as const;
+export const ADJUSTMENT_LABEL = {
+  advance: "Advance",
+  deduction: "Deduction",
+  bonus: "Bonus",
+} as const;
