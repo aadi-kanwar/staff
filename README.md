@@ -193,6 +193,37 @@ Data in the development deployment is not copied to production. A custom
 domain is added in Vercel → Settings → Domains; the next deploy updates
 `SITE_URL` to match.
 
+## Rolling reserve
+
+Settings → Pay → **Start the rolling reserve** moves everyone to monthly pay
+from the 1st of a month you choose (up to 2 months back). After that:
+
+- A month's salary (1st to the 30th/31st) is paid on the 10th of the next
+  month. Days 1–10 of a month are worked but not paid yet: that is the
+  reserve, from the 10th of that month until the 10th of the next.
+- On the move, each person's pay mode becomes Monthly (10th) from that month
+  (a 16-day or custom cycle running then ends the day before, paid as
+  usual). Nothing already recorded changes: payments, adjustments and past
+  records stay as they are.
+- A Joining Reserve still held (and reserve periods from before the move)
+  stays held, shown on its own under **Reserves held** (Dashboard, Payroll,
+  the person's Paydays tab), never as due or overdue. When paying them,
+  **Add reserve to payout** in the payment dialog adds it to that payday
+  (and **Take reserve off** undoes it). Their rolling reserve starts after.
+- People who join afterwards have no Joining Reserve and no reserve in the
+  month they join; theirs starts with days 1–10 of the next month. Only
+  Monthly (10th) can be chosen for anyone from then on.
+- To keep some of the reserve back, add a deduction to that payday before
+  paying (Reserve tab → Deduct before paying).
+- When someone leaves, their pay that falls due after their last working day
+  is **on hold**: not counted as owed and not in payday reminders. Release
+  each payday to pay it, or use Edit to set a smaller amount or ₹0 with a
+  reason. The dashboard lists everyone with pay on hold.
+- Reserve payouts and later reserve periods still work as before.
+
+The move can't be undone or moved to another month from the app; individual
+salary rows can still be edited (monthly only from that month on).
+
 ## How pay works (admin knowledge only)
 
 - **Company calendar** (`convex/lib/companyCalendar.ts`): every month has 30

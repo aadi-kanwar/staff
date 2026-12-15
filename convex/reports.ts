@@ -77,6 +77,7 @@ const PAYDAY_STATUS_LABEL: Record<PaydayStatus, string> = {
   due: "Due",
   partially_paid: "Part paid",
   paid: "Paid",
+  on_hold: "On hold",
 };
 const PAYMENT_MODE_LABEL: Record<Doc<"payments">["mode"], string> = {
   cash: "Cash",

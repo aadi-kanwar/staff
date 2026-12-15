@@ -73,14 +73,40 @@ export function RecordPaymentDialog({
   outstanding,
   title,
   trigger = "Record payment",
+  reserveToAdd = 0,
+  reserveAdded = 0,
 }: {
   staffId: Id<"staff">;
   paydayKey: string;
   outstanding: number;
   title: string;
   trigger?: string;
+  /** Rolling reserve: the old reserve still held, which can be added to this payout. */
+  reserveToAdd?: number;
+  /** The old reserve already added to this payout (it can be taken off). */
+  reserveAdded?: number;
 }) {
   const record = useMutation(api.payments.record);
+  const addReserve = useMutation(api.paydays.addReserve);
+  const [reserveBusy, setReserveBusy] = useState(false);
+  const changeReserve = async (add: boolean) => {
+    setReserveBusy(true);
+    setError(null);
+    try {
+      await addReserve({ staffId, paydayKey, add });
+      const change = add ? reserveToAdd : -reserveAdded;
+      setAmount((a) => String(Math.max(Number(a || 0) + change, 0)));
+      toast.success(
+        add
+          ? `Reserve ${formatINR(reserveToAdd)} added to this payout.`
+          : "Reserve taken off this payout.",
+      );
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setReserveBusy(false);
+    }
+  };
   const [open, setOpen] = useState(false);
   const [amount, setAmount] = useState(String(outstanding));
   const [paidOn, setPaidOn] = useState(todayIn());
@@ -144,6 +170,40 @@ export function RecordPaymentDialog({
           }}
         >
           {error ? <Banner tone="danger">{error}</Banner> : null}
+          {reserveToAdd > 0 ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle px-3 py-2 text-sm">
+              <span>
+                Reserve still held: <strong>{formatINR(reserveToAdd)}</strong>{" "}
+                (Joining Reserve). Add it to this payout to clear it; the
+                rolling reserve (days 1–10) starts after.
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                className="self-start"
+                loading={reserveBusy}
+                onClick={() => changeReserve(true)}
+              >
+                Add reserve to payout
+              </Button>
+            </div>
+          ) : reserveAdded > 0 ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle px-3 py-2 text-sm">
+              <span>
+                Includes the reserve: <strong>{formatINR(reserveAdded)}</strong>
+                .
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                className="self-start"
+                loading={reserveBusy}
+                onClick={() => changeReserve(false)}
+              >
+                Take reserve off
+              </Button>
+            </div>
+          ) : null}
           <Field id="pay-amount" label="Amount (₹)">
             {(p) => (
               <Input
@@ -206,16 +266,20 @@ export function AddAdjustmentDialog({
   targets,
   defaultTarget,
   defaultKey,
+  defaultType = "bonus",
+  triggerLabel = "Add adjustment",
 }: {
   staffId: Id<"staff">;
   targets: Target[];
   defaultTarget: string | null;
   defaultKey?: string;
+  defaultType?: "advance" | "deduction" | "bonus";
+  triggerLabel?: string;
 }) {
   const add = useMutation(api.adjustments.add);
   const [open, setOpen] = useState(false);
   const initial = () => ({
-    type: "bonus" as "advance" | "deduction" | "bonus",
+    type: defaultType as "advance" | "deduction" | "bonus",
     amount: "",
     note: "",
     date: todayIn(),
@@ -238,7 +302,7 @@ export function AddAdjustmentDialog({
       <DialogTrigger asChild>
         <Button variant="secondary" disabled={targets.length === 0}>
           <Icon icon={Plus} />
-          Add adjustment
+          {triggerLabel}
         </Button>
       </DialogTrigger>
       <DialogContent

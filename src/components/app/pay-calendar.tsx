@@ -55,7 +55,10 @@ export function PayCalendar({ data }: { data: PayCalendarData }) {
           payday: p.date,
           state: p.state,
         }))}
-        reserves={reserve.blocks}
+        reserves={reserve.blocks.filter((b) => b.kind !== "rolling")}
+        rollingReserve={
+          reserve.blocks.find((b) => b.kind === "rolling") ?? null
+        }
         settlementDate={data.settlement?.date ?? null}
         absences={data.absences}
         pastRecords={data.pastRecords}
@@ -222,9 +225,13 @@ function ReserveDetails({ reserve }: { reserve: PayCalendarData["reserve"] }) {
           <ul className="flex flex-col text-sm text-foreground-secondary">
             {reserve.blocks.map((b) => (
               <li key={b.from}>
-                {b.kind === "joining" ? "Joining Reserve" : "Reserve days"} ·{" "}
-                {formatDay(b.from, "d MMM")} – {formatDay(b.to, "d MMM yyyy")} ·{" "}
-                {BLOCK_STATUS[b.status]}
+                {b.kind === "joining"
+                  ? "Joining Reserve"
+                  : b.kind === "rolling"
+                    ? "This month's reserve"
+                    : "Reserve days"}{" "}
+                · {formatDay(b.from, "d MMM")} – {formatDay(b.to, "d MMM yyyy")}{" "}
+                · {BLOCK_STATUS[b.status]}
               </li>
             ))}
           </ul>

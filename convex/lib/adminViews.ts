@@ -6,7 +6,17 @@ import type { Payday, Schedule } from "./payroll";
 import { allStaff, scheduleFor } from "./staffData";
 
 /** One payday as the admin payroll screens show it (admin only: includes cycle details). */
-export function paydayRow(staff: Doc<"staff">, p: Payday, today: string) {
+export function paydayRow(
+  staff: Doc<"staff">,
+  p: Payday,
+  today: string,
+  schedule?: Pick<Schedule, "oldReserveHeld">,
+) {
+  const canTakeReserve =
+    staff.status === "active" &&
+    staff.lastWorkingDay === undefined &&
+    p.status !== "paid" &&
+    p.status !== "on_hold";
   return {
     kind: "payday" as const,
     staffId: staff._id,
@@ -36,6 +46,14 @@ export function paydayRow(staff: Doc<"staff">, p: Payday, today: string) {
     bonus: p.bonus,
     deduction: p.deduction,
     advance: p.advance,
+    /** Reserve held before the move to the rolling reserve, paid with this payday. */
+    reserveIncluded: Math.round(p.reserveIncluded),
+    /** Rolling reserve: the old reserve still held, which "Add reserve to payout" adds here (0: none, or not this payday). */
+    reserveToAdd: canTakeReserve ? (schedule?.oldReserveHeld ?? 0) : 0,
+    /** The old reserve was added to this payday (it can be taken off again). */
+    reserveAdded: staff.reserveFoldKey === p.key,
+    /** A leaver's payday that waits for the admin's decision (rolling reserve). */
+    holdable: p.holdable,
     net: p.net,
     /** Before any admin change to the payday. */
     computedNet: p.computedNet,
@@ -45,7 +63,7 @@ export function paydayRow(staff: Doc<"staff">, p: Payday, today: string) {
     paid: p.paid,
     outstanding: p.outstanding,
     status: p.status,
-    overdue: p.dueDate < today && p.outstanding > 0,
+    overdue: p.dueDate < today && p.outstanding > 0 && p.status !== "on_hold",
   };
 }
 
@@ -122,7 +140,7 @@ export function openPaydays(
   for (const { staff, schedule } of entries) {
     for (const p of schedule.paydays) {
       if (p.status === "paid" || p.dueDate > until) continue;
-      rows.push(paydayRow(staff, p, today));
+      rows.push(paydayRow(staff, p, today, schedule));
     }
     if (schedule.settlement && schedule.settlement.extrasOutstanding !== 0)
       rows.push(settlementRow(staff, schedule, today));
@@ -170,21 +188,46 @@ export async function paydaysBetween(
   );
   const rows: (PaydayRow | SettlementRow)[] = [];
   const owedNow: (PaydayRow | SettlementRow)[] = [];
-  const figures = { due: 0, pending: 0, paid: 0, tickets: 0, paidTickets: 0 };
+  /** Rolling reserve: old reserves still held, shown on their own (never due). */
+  const oldReserves: {
+    staffId: Doc<"staff">["_id"];
+    name: string;
+    propertyId: Doc<"staff">["propertyId"];
+    amount: number;
+  }[] = [];
+  const figures = {
+    due: 0,
+    pending: 0,
+    paid: 0,
+    tickets: 0,
+    paidTickets: 0,
+    /** Leavers' pay on hold (any date): not counted as pending until released. */
+    onHold: 0,
+  };
   const inMonth = (d: string) => d >= month.start && d <= month.end;
   for (const staff of await allStaff(ctx, admin)) {
     const schedule = await scheduleFor(ctx, staff, today, upcoming);
     const lines: (PaydayRow | SettlementRow)[] = schedule.paydays.map((p) =>
-      paydayRow(staff, p, today),
+      paydayRow(staff, p, today, schedule),
     );
     if (schedule.settlement && schedule.settlement.extrasNet !== 0)
       lines.push(settlementRow(staff, schedule, today));
+    figures.onHold += schedule.onHold;
+    if (schedule.oldReserveHeld > 0 && staff.status === "active")
+      oldReserves.push({
+        staffId: staff._id,
+        name: staff.name,
+        propertyId: staff.propertyId,
+        amount: schedule.oldReserveHeld,
+      });
     for (const row of lines) {
+      const held = row.status === "on_hold";
       if (row.dueDate >= from && row.dueDate <= to) rows.push(row);
-      if (row.dueDate <= today && row.outstanding > 0) owedNow.push(row);
+      if (row.dueDate <= today && row.outstanding > 0 && !held)
+        owedNow.push(row);
       if (inMonth(row.dueDate)) {
         figures.due += row.net;
-        figures.pending += Math.max(row.outstanding, 0);
+        if (!held) figures.pending += Math.max(row.outstanding, 0);
         figures.tickets += 1;
         if (row.outstanding <= 0) figures.paidTickets += 1;
       }
@@ -203,5 +246,6 @@ export async function paydaysBetween(
     month: { ...month, ...figures },
     rows: rows.sort(byDate),
     owedNow: owedNow.sort(byDate),
+    oldReserves: oldReserves.sort((a, b) => a.name.localeCompare(b.name)),
   };
 }

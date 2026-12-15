@@ -295,7 +295,10 @@ export async function paydayMessages(
     const schedule = await scheduleFor(ctx, staff, today, 1);
     const owed =
       schedule.paydays
-        .filter((p) => p.dueDate === today && p.outstanding > 0)
+        .filter(
+          (p) =>
+            p.dueDate === today && p.outstanding > 0 && p.status !== "on_hold",
+        )
         .reduce((a, p) => a + p.outstanding, 0) +
       (schedule.settlement?.dueDate === today
         ? Math.max(schedule.settlement.extrasOutstanding, 0)

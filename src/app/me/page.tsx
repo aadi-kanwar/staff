@@ -99,6 +99,13 @@ export default function StaffHome() {
         <PayCalendar data={calendar} />
       </section>
 
+      {home.onHold > 0 ? (
+        <Banner tone="info" title="Pay on hold">
+          {formatINR(home.onHold)} of your pay is on hold while your exit is
+          reviewed.
+        </Banner>
+      ) : null}
+
       {home.next && home.finalSettlement ? (
         <Card>
           <CardBody className="flex flex-col gap-1">

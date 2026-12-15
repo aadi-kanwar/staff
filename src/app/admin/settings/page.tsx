@@ -7,6 +7,7 @@ import { formatPhoneForDisplay } from "@convex/lib/inputRules";
 import { AdminSettings } from "@/components/admin/admin-settings";
 import { NotificationSettings } from "@/components/admin/notification-settings";
 import { OrganizationSettings } from "@/components/admin/organization-settings";
+import { RollingReserveSettings } from "@/components/admin/rolling-reserve-settings";
 import { ResetPasswordDialog } from "@/components/admin/staff-tabs";
 import {
   usePropertyScope,
@@ -31,9 +32,10 @@ export default function SettingsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Your organisation and properties, admins, notifications, your account, and password resets for staff."
+        description="Your organisation and properties, pay, admins, notifications, your account, and password resets for staff."
       />
       <OrganizationSettings />
+      <RollingReserveSettings />
       <AdminSettings />
       <NotificationSettings />
       <section aria-labelledby="account" className="flex flex-col gap-2">

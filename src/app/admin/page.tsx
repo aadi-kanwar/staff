@@ -5,6 +5,7 @@ import Link from "next/link";
 import { api } from "@convex/_generated/api";
 import { DuesCalendar } from "@/components/admin/dues-calendar";
 import { PaydayList } from "@/components/admin/payday-list";
+import { OldReserves } from "@/components/admin/old-reserves";
 import { Banner } from "@/components/ui/banner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -75,8 +76,20 @@ export default function AdminDashboard() {
         <Stat
           label="Reserves held"
           value={formatINR(data.reservesHeld)}
-          hint="Paid when people leave"
+          hint={
+            data.rolling
+              ? `Rolling reserve ${formatDay(data.rolling.from, "d")}–${formatDay(data.rolling.to, "d MMM")}: ${formatINR(data.rolling.total)}${data.rolling.paidOn ? `, paid ${formatDay(data.rolling.paidOn, "d MMM")}` : ""}`
+              : "Paid when people leave"
+          }
         />
+        {data.onHold.length > 0 ? (
+          <Stat
+            label="Pay on hold"
+            value={formatINR(data.onHold.reduce((a, r) => a + r.amount, 0))}
+            hint={`${data.onHold.length} ${data.onHold.length === 1 ? "person" : "people"} who left · not in what's owed`}
+            warn
+          />
+        ) : null}
       </dl>
 
       {!complete && attendance.working > 0 ? (
@@ -113,6 +126,24 @@ export default function AdminDashboard() {
           </span>
         </Banner>
       ) : null}
+
+      {data.onHold.map((h) => (
+        <Banner
+          key={`hold-${h.staffId}`}
+          tone="info"
+          title={`${h.name}: ${formatINR(h.amount)} on hold`}
+          action={
+            <Button asChild variant="secondary">
+              <Link href={`/admin/staff/${h.staffId}?tab=paydays`}>Decide</Link>
+            </Button>
+          }
+        >
+          {h.lastWorkingDay ? `Left on ${formatDay(h.lastWorkingDay)}. ` : ""}
+          Release their pay, or set what to pay (or nothing).
+        </Banner>
+      ))}
+
+      <OldReserves rows={data.oldReserves} />
 
       {data.settlementsWaiting.map((s) => (
         <Banner

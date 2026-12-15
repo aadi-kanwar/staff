@@ -8,6 +8,8 @@ import {
   ChevronRight,
   ClipboardCheck,
   Copy,
+  CirclePause,
+  CirclePlay,
   DoorOpen,
   History,
   KeyRound,
@@ -976,22 +978,56 @@ export function PaydaysTab({ data }: Props) {
           </div>
         ) : null}
       </div>
+      {schedule.oldReserveHeld > 0 ? (
+        <Card>
+          <CardBody className="flex flex-col gap-1">
+            <span className="text-sm text-foreground-secondary">
+              Joining Reserve held (from before the rolling reserve)
+            </span>
+            <span className="tabular font-serif text-2xl">
+              {formatINR(schedule.oldReserveHeld)}
+            </span>
+            <span className="text-sm text-foreground-secondary">
+              Not due. When you pay a payday, choose “Add reserve to payout” to
+              pay it with that salary; their rolling reserve starts after.
+            </span>
+          </CardBody>
+        </Card>
+      ) : null}
       {schedule.settlement ? (
         <Banner tone="info" title="Leaving">
           Last working day {formatDate(schedule.settlement.lastWorkingDay)}. See
           the Exit tab for the final settlement.
+          {schedule.onHold > 0
+            ? ` ${formatINR(schedule.onHold)} of their pay is on hold: release each payday to pay it, or use Edit to pay less or nothing.`
+            : ""}
         </Banner>
       ) : null}
       {rows.length > 0 ? (
         <PayPeriodGrid
           periods={periods}
           reserves={[
-            { from: schedule.reserve.startDate, to: schedule.reserve.endDate },
+            ...(schedule.reserve.exists
+              ? [
+                  {
+                    from: schedule.reserve.startDate,
+                    to: schedule.reserve.endDate,
+                  },
+                ]
+              : []),
             ...schedule.reservePeriods.map((p) => ({
               from: p.startDate,
               to: p.endDate,
             })),
           ]}
+          rollingReserve={
+            schedule.rolling
+              ? {
+                  from: schedule.rolling.startDate,
+                  to: schedule.rolling.endDate,
+                }
+              : null
+          }
           settlementDate={schedule.settlement?.dueDate ?? null}
           absences={data.absences}
           pastRecords={data.pastRecords.filter((r) => !r.converted)}
@@ -1053,6 +1089,18 @@ export function PaydaysTab({ data }: Props) {
                         paydayKey={row.key}
                         outstanding={row.outstanding}
                         title={`${profile.name}, payday ${formatDay(row.dueDate, "d MMM")}`}
+                        reserveToAdd={row.reserveToAdd}
+                        reserveAdded={
+                          row.reserveAdded ? row.reserveIncluded : 0
+                        }
+                      />
+                    ) : null}
+                    {editable && row.holdable ? (
+                      <HoldButton
+                        staffId={profile.staffId}
+                        paydayKey={row.key}
+                        held={row.status === "on_hold"}
+                        released={row.override?.release === true}
                       />
                     ) : null}
                     {editable ? (
@@ -1063,6 +1111,12 @@ export function PaydaysTab({ data }: Props) {
                     ) : null}
                   </div>
                 </div>
+                {row.status === "on_hold" ? (
+                  <p className="text-sm text-info">
+                    On hold: they have left. Release it to pay as shown, or Edit
+                    to pay less or nothing (with a reason).
+                  </p>
+                ) : null}
                 <PaydayBreakdown row={row} />
                 <PaydayEntries data={data} paydayKey={row.key} />
               </CardBody>
@@ -1072,6 +1126,54 @@ export function PaydaysTab({ data }: Props) {
       )}
       <PastRecordsList data={data} />
     </>
+  );
+}
+
+/** A leaver's payday under the rolling reserve: release it to be paid, or put it back on hold. */
+function HoldButton({
+  staffId,
+  paydayKey,
+  held,
+  released,
+}: {
+  staffId: Id<"staff">;
+  paydayKey: string;
+  held: boolean;
+  released: boolean;
+}) {
+  const decide = useMutation(api.paydays.decideHold);
+  const { busy, run } = useRun();
+  if (held)
+    return (
+      <Button
+        variant="secondary"
+        loading={busy}
+        onClick={() =>
+          run(
+            () => decide({ staffId, paydayKey, release: true }),
+            "Released: it can be paid now.",
+          )
+        }
+      >
+        <Icon icon={CirclePlay} />
+        Release
+      </Button>
+    );
+  if (!released) return null;
+  return (
+    <Button
+      variant="ghost"
+      loading={busy}
+      onClick={() =>
+        run(
+          () => decide({ staffId, paydayKey, release: false }),
+          "Back on hold.",
+        )
+      }
+    >
+      <Icon icon={CirclePause} />
+      Hold again
+    </Button>
   );
 }
 
@@ -1517,6 +1619,70 @@ const RESERVE_STATUS: Record<string, string> = {
   forfeited: "Forfeited",
 };
 
+/** Rolling reserve: days 1–10 of the month, paid with that month on the next 10th. */
+function RollingReserveCard({ data }: Props) {
+  const { schedule, profile } = data;
+  if (!schedule.rollingFrom) return null;
+  const rolling = schedule.rolling;
+  const editable =
+    profile.status === "active" && profile.lastWorkingDay === null;
+  return (
+    <>
+      <SectionTitle description="Each month is paid in full on the 10th of the next, so days 1–10 of the month are worked but not paid yet. To keep some of it back, add a deduction to that payday before paying.">
+        Rolling reserve
+      </SectionTitle>
+      <Card>
+        <CardBody className="flex flex-col gap-3">
+          {rolling ? (
+            <DetailList
+              rows={[
+                {
+                  label: "Reserve days",
+                  value: `${formatDay(rolling.startDate, "d MMM")} – ${formatDay(rolling.endDate, "d MMM yyyy")}`,
+                },
+                {
+                  label: "Amount",
+                  value: formatINR(rolling.amount),
+                  strong: true,
+                },
+                {
+                  label: "Paid with",
+                  value: rolling.dueDate
+                    ? `the payday of ${formatDay(rolling.dueDate, "d MMM yyyy")}`
+                    : "—",
+                },
+                {
+                  label: "Since",
+                  value: formatDay(schedule.rollingFrom, "MMMM yyyy"),
+                },
+              ]}
+            />
+          ) : (
+            <p className="text-sm text-foreground-secondary">
+              {profile.lastWorkingDay
+                ? "Leaving: their pay after the last working day is on hold until you decide (Paydays tab)."
+                : schedule.oldReserveHeld > 0
+                  ? `Starts once the Joining Reserve still held (${formatINR(schedule.oldReserveHeld)}) is added to a payout: use “Add reserve to payout” when paying.`
+                  : `No reserve this month: it starts with days 1–10 of the month after joining (since ${formatDay(schedule.rollingFrom, "MMMM yyyy")}).`}
+            </p>
+          )}
+          {editable && rolling?.paydayKey ? (
+            <div className="self-start">
+              <AddAdjustmentDialog
+                staffId={profile.staffId}
+                targets={data.adjustmentTargets}
+                defaultTarget={rolling.paydayKey}
+                defaultType="deduction"
+                triggerLabel="Deduct before paying"
+              />
+            </div>
+          ) : null}
+        </CardBody>
+      </Card>
+    </>
+  );
+}
+
 export function ReserveTab({ data }: Props) {
   const { reserve } = data.schedule;
   const { profile } = data;
@@ -1524,11 +1690,27 @@ export function ReserveTab({ data }: Props) {
   const restore = useMutation(api.people.restoreReserve);
   const { busy, run } = useRun();
   const [reason, setReason] = useState("");
-  const editable = profile.status === "active";
+  const folded = reserve.foldedInto
+    ? (data.schedule.paydays.find((p) => p.key === reserve.foldedInto) ?? null)
+    : null;
+  const editable = profile.status === "active" && reserve.foldedInto === null;
   const t = reserve.tally;
+  if (!reserve.exists)
+    return (
+      <>
+        <RollingReserveCard data={data} />
+        <SectionTitle>Joining Reserve</SectionTitle>
+        <p className="text-sm text-foreground-secondary">
+          None: they joined under the rolling reserve and are paid from their
+          first day.
+        </p>
+        <ReservePeriodsSection data={data} />
+      </>
+    );
   return (
     <>
-      <SectionTitle description="The first 10 days from joining are withheld and paid with the final settlement. Shown to staff as “Joining Reserve (paid when you leave)”.">
+      <RollingReserveCard data={data} />
+      <SectionTitle description="The first 10 days from joining are withheld and paid with the final settlement (or, under the rolling reserve, with the payout you add it to). Shown to staff as “Joining Reserve (paid when you leave)”.">
         Joining Reserve
       </SectionTitle>
       <Card>
@@ -1552,7 +1734,12 @@ export function ReserveTab({ data }: Props) {
                 value: formatINR(reserve.amount),
                 strong: true,
               },
-              { label: "Status", value: RESERVE_STATUS[profile.reserveStatus] },
+              {
+                label: "Status",
+                value: folded
+                  ? `Paid with the payday of ${formatDay(folded.dueDate, "d MMM yyyy")} (rolling reserve)`
+                  : RESERVE_STATUS[profile.reserveStatus],
+              },
               ...(profile.reserveForfeitReason
                 ? [
                     {

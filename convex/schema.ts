@@ -54,6 +54,8 @@ export default defineSchema({
     status: vRecordStatus,
     /** The admin's choices for phone notifications (absent: defaults; see lib/notificationText.ts). */
     notificationSettings: v.optional(vNotificationSettings),
+    /** Rolling reserve for everyone from this month (YYYY-MM-01): monthly pay, days 1–10 as the reserve. */
+    rollingReserveFrom: v.optional(v.string()),
     createdBy: v.optional(v.id("users")),
     createdAt: v.number(),
   }),
@@ -106,6 +108,10 @@ export default defineSchema({
     joinDate: v.string(),
     status: vStaffStatus,
     lastWorkingDay: v.optional(v.string()),
+    /** Rolling reserve from this month (YYYY-MM-01); see lib/payroll.ts. */
+    rollingFrom: v.optional(v.string()),
+    /** Rolling reserve: the payday (key) the old reserve was added to ("Add reserve to payout"). */
+    reserveFoldKey: v.optional(v.string()),
     reserveStatus: vReserveStatus,
     reserveForfeitReason: v.optional(v.string()),
     /** Set when the Joining Reserve was paid out early: the payout key it was paid under. */
@@ -166,6 +172,8 @@ export default defineSchema({
     dueDate: v.optional(v.string()),
     amount: v.optional(v.number()), // whole rupees, ≥ 0
     note: v.optional(v.string()),
+    /** A leaver's payday on hold: the admin let it be paid. */
+    release: v.optional(v.boolean()),
     updatedBy: v.optional(v.id("users")),
     updatedAt: v.number(),
   })

@@ -41,6 +41,7 @@ import { friendlyError } from "@/lib/errors";
 import { addMonths, formatDay, formatINR, todayIn } from "@/lib/format";
 import { addRealDays } from "@convex/lib/companyCalendar";
 import { PropertyFilter } from "@/components/admin/property-filter";
+import { OldReserves } from "@/components/admin/old-reserves";
 
 type Filter = "owed" | "upcoming" | "paid" | "all";
 type Preset = "this-month" | "next-30" | "last-month" | "custom";
@@ -176,7 +177,7 @@ export default function PayrollPage() {
           label={`Pending in ${monthName}`}
           value={formatINR(data.month.pending)}
           warn={data.month.pending > 0}
-          hint={`${data.month.tickets - data.month.paidTickets} not fully paid`}
+          hint={`${data.month.tickets - data.month.paidTickets} not fully paid${data.month.onHold > 0 ? ` · ${formatINR(data.month.onHold)} on hold (people who left)` : ""}`}
         />
         <Stat
           label={`Paid in ${monthName}`}
@@ -184,6 +185,7 @@ export default function PayrollPage() {
           hint="Payments made this month"
         />
       </dl>
+      <OldReserves rows={data.oldReserves} />
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-end">
           {rangePicker}
@@ -339,6 +341,14 @@ export default function PayrollPage() {
                             outstanding={row.outstanding}
                             title={`${row.name}, ${formatDay(row.dueDate, "d MMM")}`}
                             trigger="Pay"
+                            reserveToAdd={
+                              row.kind === "payday" ? row.reserveToAdd : 0
+                            }
+                            reserveAdded={
+                              row.kind === "payday" && row.reserveAdded
+                                ? row.reserveIncluded
+                                : 0
+                            }
                           />
                         ) : null}
                         {row.kind === "payday" && row.editable ? (

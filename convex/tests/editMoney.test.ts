@@ -102,6 +102,7 @@ describe("changing a payday", () => {
       amount: 16_000,
       dueDate: null,
       note: null,
+      release: false,
     });
   });
 

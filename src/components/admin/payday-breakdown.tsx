@@ -39,6 +39,14 @@ export function PaydayBreakdown({ row }: { row: PaydayRow }) {
           },
         ]
       : []),
+    ...(row.reserveIncluded > 0
+      ? [
+          {
+            label: "Reserve held before the rolling reserve",
+            value: formatINR(row.reserveIncluded, { signed: true }),
+          },
+        ]
+      : []),
     ...(row.bonus > 0
       ? [{ label: "Bonus", value: formatINR(row.bonus, { signed: true }) }]
       : []),

@@ -47,6 +47,7 @@ import {
   pastKey,
   payModeLabel,
   reservePayoutKey,
+  rollingStartIndex,
   sortTerms,
   type PayMode,
   type Schedule,
@@ -135,6 +136,8 @@ export const list = adminQuery({
           reserve: {
             amount: schedule.reserve.amount,
             status: staff.reserveStatus,
+            exists: schedule.reserve.exists,
+            rolling: schedule.rolling?.amount ?? null,
           },
           mustChangePassword: user?.mustChangePassword === true,
           canMarkAttendance: staff.canMarkAttendance === true,
@@ -287,11 +290,20 @@ export const get = adminQuery({
         reservePeriods: schedule.reservePeriods,
         reservePayouts: schedule.reservePayouts,
         heldReserve: schedule.heldReserve,
+        /** Rolling reserve: from when, and the days 1–10 it is now. */
+        rollingFrom: staff.rollingFrom ?? null,
+        rolling: schedule.rolling,
+        /** Pay kept on hold after leaving, until decided. */
+        onHold: schedule.onHold,
         pending: schedule.pending,
-        next: schedule.next && paydayRow(staff, schedule.next, today),
+        next: schedule.next && paydayRow(staff, schedule.next, today, schedule),
         settlement: schedule.settlement,
         unsettledAdjustments: schedule.unsettledAdjustments,
-        paydays: schedule.paydays.map((p) => paydayRow(staff, p, today)),
+        paydays: schedule.paydays.map((p) =>
+          paydayRow(staff, p, today, schedule),
+        ),
+        /** Rolling reserve: the old reserve still held (shown on its own, not as due). */
+        oldReserveHeld: schedule.oldReserveHeld,
       },
       adjustments: adjustments
         .map((a) => ({
@@ -374,7 +386,7 @@ export const previewOpening = adminQuery({
     cycleDays: v.optional(v.number()),
     payDelayDays: v.optional(v.number()),
   },
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
     if (
       !isoDateSchema.safeParse(args.joinDate).success ||
       !(args.monthlySalary > 0) ||
@@ -398,9 +410,12 @@ export const previewOpening = adminQuery({
       today,
       reserveStatus: "held",
       upcoming: 1,
+      rollingFrom: ctx.admin.organization.rollingReserveFrom ?? null,
     });
     return {
       reserveAmount: schedule.reserve.amount,
+      /** False under the rolling reserve: no Joining Reserve. */
+      hasJoiningReserve: schedule.reserve.exists,
       past: schedule.paydays
         .filter((p) => p.dueDate <= today)
         .map((p) => ({
@@ -557,6 +572,16 @@ async function validateNewStaff(
   const monthlySalary = check(salarySchema.safeParse(args.monthlySalary));
   const cycleProblem = customCycleProblem(args);
   if (cycleProblem) throw appError("INVALID_INPUT", cycleProblem);
+  const rollingFrom =
+    (await ctx.db.get(args.organizationId))?.rollingReserveFrom ?? null;
+  const rollingProblem = rollingTermsProblem(rollingFrom, [
+    {
+      effectiveFromIndex: joinIndexFromRealDate(joinDate),
+      monthlySalary,
+      ...termsMode(args),
+    },
+  ]);
+  if (rollingProblem) throw appError("INVALID_INPUT", rollingProblem);
   if (
     args.reserveStatus === "forfeited" &&
     !args.reserveForfeitReason?.trim()
@@ -592,6 +617,7 @@ async function validateNewStaff(
     today,
     reserveStatus: args.reserveStatus,
     upcoming: 1,
+    rollingFrom,
   });
   if (args.paidUpToIndex !== undefined) {
     const payday = schedule.paydays.find(
@@ -611,7 +637,7 @@ async function validateNewStaff(
         .safeParse(args.opening.note),
     );
   }
-  return { name, department, joinDate, monthlySalary };
+  return { name, department, joinDate, monthlySalary, rollingFrom };
 }
 
 /** The property must be an active one of the organisation. */
@@ -683,6 +709,7 @@ export const insertStaff = internalMutation({
           ? args.reserveForfeitReason?.trim()
           : undefined,
       canMarkAttendance: args.canMarkAttendance === true ? true : undefined,
+      rollingFrom: valid.rollingFrom ?? undefined,
       attendanceFrom: today,
       createdAt: now,
       createdBy: args.createdBy,
@@ -1421,6 +1448,28 @@ function sameMode(a: Terms, b: Terms): boolean {
   );
 }
 
+/**
+ * Under the rolling reserve everyone is paid monthly: the terms in force from
+ * that month on must all be "Monthly (10th)".
+ */
+export function rollingTermsProblem(
+  rollingFrom: string | null | undefined,
+  terms: Terms[],
+): string | null {
+  const start = rollingStartIndex(rollingFrom);
+  if (start === null) return null;
+  const sorted = sortTerms(terms);
+  const inForce = sorted.filter(
+    (t, j) =>
+      t.effectiveFromIndex >= start ||
+      sorted[j + 1] === undefined ||
+      sorted[j + 1].effectiveFromIndex > start,
+  );
+  return inForce.some((t) => t.payMode !== "monthly_10th")
+    ? "Everyone is paid monthly (10th) under the rolling reserve. Choose Monthly (10th)."
+    : null;
+}
+
 /** Every payday key money may point at: paydays, reserve payouts, the final settlement and past history. */
 function moneyKeys(staff: Doc<"staff">, schedule: Schedule): Set<string> {
   const keys = new Set(schedule.paydays.map((p) => p.key));
@@ -1440,16 +1489,24 @@ const RELINK_UPCOMING = 60;
  * the first one after it, else the last one. No money is lost or doubled.
  * Returns how many entries moved.
  */
-async function applyTerms(
+export async function applyTerms(
   ctx: MutationCtx,
   staff: Doc<"staff">,
   terms: Terms[],
   write: () => Promise<void>,
+  /** The rolling reserve start the new schedule uses, when it's being set now. */
+  rollingFrom?: string,
 ): Promise<number> {
+  const problem = rollingTermsProblem(rollingFrom ?? staff.rollingFrom, terms);
+  if (problem) throw appError("INVALID_INPUT", problem);
   const today = todayInIndia();
   const input = await engineInputFor(ctx, staff, today, RELINK_UPCOMING);
   const before = computeSchedule(input);
-  const after = computeSchedule({ ...input, terms });
+  const after = computeSchedule({
+    ...input,
+    terms,
+    rollingFrom: rollingFrom ?? input.rollingFrom,
+  });
   await write();
   const keys = moneyKeys(staff, after);
   const oldStart = new Map(
@@ -1486,6 +1543,11 @@ async function applyTerms(
     if (to === null) continue;
     await ctx.db.patch(a._id, { paydayKey: to });
     moved += 1;
+  }
+  // The old reserve added to a payday that's gone moves with its days.
+  if (staff.reserveFoldKey && !keys.has(staff.reserveFoldKey)) {
+    const to = target(staff.reserveFoldKey);
+    await ctx.db.patch(staff._id, { reserveFoldKey: to ?? undefined });
   }
   // A payday change (date or fixed amount) belongs to that exact payday:
   // if the payday is gone, so is the change (kept in the audit log).
@@ -1627,6 +1689,11 @@ export const forfeitReserve = adminMutation({
     );
     if (staff.reserveStatus !== "held")
       throw appError("CONFLICT", "The Joining Reserve isn't held any more.");
+    if (staff.reserveFoldKey !== undefined)
+      throw appError(
+        "CONFLICT",
+        "The reserve was added to a payout. Take it off that payout first.",
+      );
     await ctx.db.patch(staff._id, {
       reserveStatus: "forfeited",
       reserveForfeitReason: reason,
@@ -1731,6 +1798,11 @@ export const releaseReserve = adminMutation({
   handler: async (ctx, args) => {
     const staff = await loadStaff(ctx, ctx.admin, args.staffId);
     requireEditable(staff);
+    if (staff.reserveFoldKey !== undefined)
+      throw appError(
+        "CONFLICT",
+        "The reserve was added to a payout. Take it off that payout first.",
+      );
     if (staff.lastWorkingDay !== undefined)
       throw appError(
         "CONFLICT",

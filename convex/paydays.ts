@@ -133,10 +133,12 @@ export const change = adminMutation({
       .query("paydayOverrides")
       .withIndex("by_payday", (q) => q.eq("paydayKey", args.paydayKey))
       .unique();
+    // A release of pay on hold stays when the date or amount changes.
+    const release = existing?.release === true ? true : undefined;
     const cleared = dueDate === undefined && amount === undefined;
     if (cleared && existing === null) return null;
     await withMoneyCheck(ctx, staff, async () => {
-      if (cleared) await ctx.db.delete(existing!._id);
+      if (cleared && !release) await ctx.db.delete(existing!._id);
       else if (existing)
         await ctx.db.replace(existing._id, {
           staffId: staff._id,
@@ -144,6 +146,7 @@ export const change = adminMutation({
           dueDate,
           amount,
           note,
+          release,
           updatedBy: ctx.admin.userId,
           updatedAt: Date.now(),
         });
@@ -173,6 +176,135 @@ export const change = adminMutation({
         },
         before: payday.override,
         after: cleared ? null : { dueDate, amount, note },
+      },
+    });
+    return null;
+  },
+});
+
+/**
+ * Rolling reserve: a leaver's pay is kept on hold until the admin decides.
+ * `release: true` lets the payday be paid as it stands (to pay less or
+ * nothing, set a fixed amount with Edit instead); `release: false` puts it
+ * back on hold.
+ */
+export const decideHold = adminMutation({
+  args: {
+    staffId: v.id("staff"),
+    paydayKey: v.string(),
+    release: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const staff = await loadStaff(ctx, ctx.admin, args.staffId);
+    if (staff.status !== "active")
+      throw appError(
+        "CONFLICT",
+        "This person has left. Their record can't be changed.",
+      );
+    const schedule = await scheduleFor(
+      ctx,
+      staff,
+      todayInIndia(),
+      CHECK_UPCOMING,
+    );
+    const payday = schedule.paydays.find((p) => p.key === args.paydayKey);
+    if (payday === undefined || !payday.holdable)
+      throw appError("NOT_FOUND", "That pay isn't on hold.");
+    const existing = await ctx.db
+      .query("paydayOverrides")
+      .withIndex("by_payday", (q) => q.eq("paydayKey", args.paydayKey))
+      .unique();
+    if (args.release) {
+      if (existing) await ctx.db.patch(existing._id, { release: true });
+      else
+        await ctx.db.insert("paydayOverrides", {
+          staffId: staff._id,
+          paydayKey: args.paydayKey,
+          release: true,
+          updatedBy: ctx.admin.userId,
+          updatedAt: Date.now(),
+        });
+    } else if (existing) {
+      if (existing.dueDate === undefined && existing.amount === undefined)
+        await ctx.db.delete(existing._id);
+      else await ctx.db.patch(existing._id, { release: undefined });
+    }
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: args.release ? "payday.hold_released" : "payday.held",
+      entityType: "paydayOverrides",
+      entityId: existing?._id ?? args.paydayKey,
+      staffId: staff._id,
+      metadata: { paydayKey: args.paydayKey, amount: payday.net },
+    });
+    return null;
+  },
+});
+
+/**
+ * Rolling reserve: "Add reserve to payout". The old reserve still held (the
+ * Joining Reserve and reserve periods from before the move) is paid with
+ * this payday; from then on the person has the rolling reserve. `add: false`
+ * takes it off again (refused if that payday would then be overpaid).
+ */
+export const addReserve = adminMutation({
+  args: {
+    staffId: v.id("staff"),
+    paydayKey: v.string(),
+    add: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const staff = await loadStaff(ctx, ctx.admin, args.staffId);
+    if (staff.status !== "active")
+      throw appError(
+        "CONFLICT",
+        "This person has left. Their record can't be changed.",
+      );
+    if (staff.rollingFrom === undefined)
+      throw appError(
+        "CONFLICT",
+        "This is for the rolling reserve, which hasn't started for them.",
+      );
+    const schedule = await scheduleFor(
+      ctx,
+      staff,
+      todayInIndia(),
+      CHECK_UPCOMING,
+    );
+    const payday = schedule.paydays.find((p) => p.key === args.paydayKey);
+    if (payday === undefined)
+      throw appError("NOT_FOUND", "That payday wasn't found.");
+    if (args.add) {
+      if (staff.lastWorkingDay !== undefined)
+        throw appError(
+          "CONFLICT",
+          "A last working day is set: the reserve is paid with the final settlement.",
+        );
+      if (schedule.oldReserveHeld <= 0)
+        throw appError("CONFLICT", "No reserve is held for them.");
+      if (payday.status === "paid" || payday.status === "on_hold")
+        throw appError("CONFLICT", "Choose a payday that isn't paid yet.");
+      await ctx.db.patch(staff._id, { reserveFoldKey: args.paydayKey });
+    } else {
+      if (staff.reserveFoldKey !== args.paydayKey)
+        throw appError("CONFLICT", "The reserve isn't on that payday.");
+      await withMoneyCheck(ctx, staff, async () => {
+        await ctx.db.patch(staff._id, { reserveFoldKey: undefined });
+      });
+    }
+    await writeAudit(ctx, {
+      organizationId: staff.organizationId,
+      actorUserId: ctx.admin.userId,
+      action: args.add
+        ? "reserve.added_to_payout"
+        : "reserve.removed_from_payout",
+      entityType: "staff",
+      entityId: staff._id,
+      staffId: staff._id,
+      metadata: {
+        paydayKey: args.paydayKey,
+        amount: args.add ? schedule.oldReserveHeld : payday.reserveIncluded,
       },
     });
     return null;

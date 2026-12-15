@@ -33,7 +33,13 @@ import { attendanceOf, scheduleFor, worksOn } from "./lib/staffData";
 import { monthOf, todayInIndia } from "./lib/time";
 
 type Line = { label: string; amount: number };
-type StaffStatusLabel = "upcoming" | "due" | "partially_paid" | "paid";
+type StaffStatusLabel =
+  "upcoming" | "due" | "partially_paid" | "paid" | "on_hold";
+
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+/** "2026-12-01" → "1 Dec". */
+const dayMonth = (date: string) =>
+  `${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]}`;
 
 const MODE_LABELS: Record<string, string> = {
   cash: "Cash",
@@ -85,6 +91,11 @@ function paydayView(p: Payday, n: number) {
     lines.push({
       label: `Half-day × ${p.tally.counts.half_day}`,
       amount: -p.halfDayDeduction,
+    });
+  if (p.reserveIncluded > 0)
+    lines.push({
+      label: "Reserve paid with this salary",
+      amount: p.reserveIncluded,
     });
   lines.push(...adjustmentLines(p.adjustments));
   // An admin set a different amount for this payday: the difference, with their note.
@@ -151,6 +162,45 @@ function hasLaterReserves(schedule: Schedule) {
  * early payouts. Dates and totals only, never a per-day value.
  */
 function reserveView(schedule: Schedule, forfeitReason: string | undefined) {
+  const rolling = schedule.rolling;
+  if (schedule.rollingApplies && rolling) {
+    const joining = schedule.reserve;
+    return {
+      label: "Reserve",
+      amount: rolling.amount + schedule.heldReserve,
+      status: "held" as Schedule["reserve"]["status"],
+      note: rolling.dueDate
+        ? `Days ${dayMonth(rolling.startDate)} – ${dayMonth(rolling.endDate)}, paid with that month's salary on ${dayMonth(rolling.dueDate)}`
+        : `Days ${dayMonth(rolling.startDate)} – ${dayMonth(rolling.endDate)}`,
+      blocks: [
+        ...(joining.exists
+          ? [
+              {
+                from: joining.startDate,
+                to: joining.endDate,
+                kind: "joining" as const,
+                status: joining.foldedInto
+                  ? ("released" as const)
+                  : joining.status,
+              },
+            ]
+          : []),
+        ...schedule.reservePeriods.map((p) => ({
+          from: p.startDate,
+          to: p.endDate,
+          kind: "later" as const,
+          status: p.foldedInto ? ("released" as const) : p.status,
+        })),
+        {
+          from: rolling.startDate,
+          to: rolling.endDate,
+          kind: "rolling" as const,
+          status: "held" as const,
+        },
+      ],
+      paidOut: [] as { paidOn: string; amount: number }[],
+    };
+  }
   const joining = schedule.reserve;
   const later = hasLaterReserves(schedule);
   const periods = schedule.reservePeriods;
@@ -195,17 +245,23 @@ function reserveView(schedule: Schedule, forfeitReason: string | undefined) {
         : null,
     /** Every block of reserve days: the Joining Reserve, later reserves, and extra days paid early. */
     blocks: [
-      {
-        from: joining.startDate,
-        to: joining.endDate,
-        kind: "joining" as const,
-        status: joining.status,
-      },
+      ...(joining.exists
+        ? [
+            {
+              from: joining.startDate,
+              to: joining.endDate,
+              kind: "joining" as "joining" | "later" | "rolling",
+              status: joining.foldedInto
+                ? ("released" as const)
+                : joining.status,
+            },
+          ]
+        : []),
       ...periods.map((p) => ({
         from: p.startDate,
         to: p.endDate,
-        kind: "later" as const,
-        status: p.status,
+        kind: "later" as "joining" | "later" | "rolling",
+        status: p.foldedInto ? ("released" as const) : p.status,
       })),
     ],
     /** Reserve paid out early, before leaving. */
@@ -261,6 +317,8 @@ export const home = staffQuery({
           ? { date: schedule.next.dueDate, amount: schedule.next.net }
           : null,
       pending: Math.max(schedule.pending, 0),
+      /** Pay kept on hold after leaving, until the admin decides. */
+      onHold: schedule.onHold,
       reserve: reserveView(schedule, staff.reserveForfeitReason),
       finalSettlement:
         settlement && staff.status === "active"
@@ -277,6 +335,7 @@ type PeriodState = "paid" | "pending" | "current" | "upcoming";
 
 /** How a pay period looks on the calendar. */
 function periodState(p: Payday, today: string): PeriodState {
+  if (p.status === "on_hold") return "pending";
   if (p.outstanding <= 0 && (p.paid > 0 || p.dueDate <= today)) return "paid";
   if (p.dueDate <= today) return "pending";
   return p.cycleStartDate <= today ? "current" : "upcoming";
