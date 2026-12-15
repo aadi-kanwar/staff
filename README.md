@@ -105,12 +105,12 @@ on the phone when the app or browser is closed. Change the length in
 Google Sheets) for a date range, for the property chosen at the top (or all),
 and for everyone or one staff member. A preview of the totals shows first.
 
-| Report | One row per | Longest range |
-| --- | --- | --- |
-| Attendance summary | person: working days, Present, Half-day, Absent, Paid leave, Week-off, not marked | 366 days |
-| Attendance (day by day) | person per working day, with the mark | 100 days |
-| Paydays | payday due in the range: cycle, paid days, earned, bonus, deductions, advance, net, paid, still owed | 366 days |
-| Payments made | payment with a payment date in the range: amount, mode, which payday | 366 days |
+| Report                  | One row per                                                                                          | Longest range |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- | ------------- |
+| Attendance summary      | person: working days, Present, Half-day, Absent, Paid leave, Week-off, not marked                    | 366 days      |
+| Attendance (day by day) | person per working day, with the mark                                                                | 100 days      |
+| Paydays                 | payday due in the range: cycle, paid days, earned, bonus, deductions, advance, net, paid, still owed | 366 days      |
+| Payments made           | payment with a payment date in the range: amount, mode, which payday                                 | 366 days      |
 
 Every download is written to the audit log.
 
@@ -221,8 +221,22 @@ from the 1st of a month you choose (up to 2 months back). After that:
   reason. The dashboard lists everyone with pay on hold.
 - Reserve payouts and later reserve periods still work as before.
 
-The move can't be undone or moved to another month from the app; individual
-salary rows can still be edited (monthly only from that month on).
+The month can't be changed once started; individual salary rows can still be
+edited (monthly only from that month on).
+
+**Undo rolling reserve** (Settings → Pay) turns it off for everyone:
+
+- The move saves each person's salary rows first (`rollingSnapshots`), so undo
+  puts back the pay mode each row had. The monthly row the move added is
+  removed (kept, on the old pay mode, if its salary was changed since).
+  Salary changes made since stay, on the pay mode in force before them.
+- Payments and adjustments move to the payday that now covers the same days.
+  A reserve added to a payout is held again; pay on hold is due again;
+  people who joined since get a Joining Reserve.
+- All or nothing: if any payday would end up with more paid than it owes,
+  nothing changes and the error names the person. Fix that payment first.
+- People moved by a version before undo existed have no saved rows: they
+  stay on Monthly (10th), only without the rolling reserve.
 
 ## How pay works (admin knowledge only)
 

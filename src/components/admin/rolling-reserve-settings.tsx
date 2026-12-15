@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation } from "convex/react";
-import { RefreshCcw } from "lucide-react";
+import { RefreshCcw, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "@convex/_generated/api";
 import { Banner } from "@/components/ui/banner";
@@ -35,7 +35,9 @@ function monthsBetween(first: string, last: string): string[] {
 export function RollingReserveSettings() {
   const data = useQuery(api.rollingReserve.status, {});
   const start = useMutation(api.rollingReserve.start);
+  const undo = useMutation(api.rollingReserve.undo);
   const [open, setOpen] = useState(false);
+  const [undoOpen, setUndoOpen] = useState(false);
   const [month, setMonth] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -58,6 +60,19 @@ export function RollingReserveSettings() {
           : `${result.moved} people moved to the rolling reserve.`,
       );
       setOpen(false);
+    } catch (error) {
+      toast.error(friendlyError(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runUndo = async () => {
+    setBusy(true);
+    try {
+      await undo({});
+      toast.success("Rolling reserve turned off. Pay is back as it was.");
+      setUndoOpen(false);
     } catch (error) {
       toast.error(friendlyError(error));
     } finally {
@@ -101,6 +116,54 @@ export function RollingReserveSettings() {
                   }
                 />
               ) : null}
+              <Dialog open={undoOpen} onOpenChange={setUndoOpen}>
+                <DialogTrigger asChild>
+                  <Button variant="secondary" className="self-start">
+                    <Icon icon={Undo2} />
+                    Undo rolling reserve
+                  </Button>
+                </DialogTrigger>
+                <DialogContent
+                  title="Undo rolling reserve"
+                  description="Everyone's pay goes back to how it was before it started."
+                >
+                  <div className="flex flex-col gap-4">
+                    <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-foreground-secondary">
+                      <li>
+                        Each person ({data.onRolling}) gets back the pay mode
+                        they had before. Salary changes made since stay, on that
+                        pay mode.
+                      </li>
+                      <li>
+                        Payments, bonuses and deductions move to the payday that
+                        now covers the same days.
+                      </li>
+                      <li>
+                        A Joining Reserve added to a payout is held again.
+                        People who joined since get a Joining Reserve.
+                      </li>
+                      <li>Pay on hold for leavers is due again.</li>
+                      <li>
+                        If any payday would end up with more paid than it owes,
+                        nothing changes and you&apos;ll see whose. Fix that
+                        payment first.
+                      </li>
+                    </ul>
+                    <DialogFooter>
+                      <DialogClose asChild>
+                        <Button variant="ghost">Cancel</Button>
+                      </DialogClose>
+                      <Button
+                        variant="destructive"
+                        loading={busy}
+                        onClick={() => void runUndo()}
+                      >
+                        Undo for everyone
+                      </Button>
+                    </DialogFooter>
+                  </div>
+                </DialogContent>
+              </Dialog>
             </>
           ) : (
             <>
@@ -120,7 +183,7 @@ export function RollingReserveSettings() {
                 </DialogTrigger>
                 <DialogContent
                   title="Start the rolling reserve"
-                  description="This changes everyone's pay and can't be undone from here."
+                  description="This changes everyone's pay. You can undo it later from here."
                 >
                   <form
                     className="flex flex-col gap-4"

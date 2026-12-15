@@ -148,6 +148,28 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_staff_effective", ["staffId", "effectiveFromIndex"]),
 
+  // Rolling reserve: each person's salary rows as they were just before the
+  // move, so "Undo rolling reserve" can put them back exactly.
+  rollingSnapshots: defineTable({
+    organizationId: v.id("organizations"),
+    staffId: v.id("staff"),
+    from: v.string(),
+    /** The pay mode fields of each salary row before the move. */
+    rows: v.array(
+      v.object({
+        termsId: v.id("salaryTerms"),
+        payMode: vPayMode,
+        cycleDays: v.optional(v.number()),
+        payDelayDays: v.optional(v.number()),
+      }),
+    ),
+    /** The monthly row the move added at the start month, if any. */
+    addedTermsId: v.optional(v.id("salaryTerms")),
+    createdAt: v.number(),
+  })
+    .index("by_staff", ["staffId"])
+    .index("by_org", ["organizationId"]),
+
   // Reserve periods after joining: days whose pay is held back from their
   // payday ("held", paid with the final settlement) or was paid early with a
   // reserve payout ("released", `paidKey` = that payout's key). Periods of
