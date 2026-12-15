@@ -5,10 +5,10 @@
  *
  * Accounts (password = DEV_SEED_PASSWORD, no forced change):
  *   +919000000001  Admin (only if no admin exists yet)
- *   +919000000002  Asha Rao      Half-salary (16-day), joined 14 Sep 2026, one payday overdue;
+ *   +919000000002  Asha Rao      16-day cycle, joined 14 Sep 2026, one payday overdue;
  *                                can mark attendance for North PG
  *   +919000000003  Ravi Kumar    Monthly (10th), joined 1 Jun 2026, advance on the next payday
- *   +919000000004  Meena Joshi   Half-salary (16-day), joined 4 Feb 2026: first payday was virtual
+ *   +919000000004  Meena Joshi   16-day cycle, joined 4 Feb 2026: first payday was virtual
  *                                Feb 29 (paid 1 Mar); a salary revision is scheduled
  *   +919000000005  Suresh Patel  left on 25 Oct 2026, settled
  *

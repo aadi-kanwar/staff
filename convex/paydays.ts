@@ -121,6 +121,13 @@ export const change = adminMutation({
       )
         throw appError("INVALID_INPUT", "Enter an amount in whole rupees.");
       if (args.amount !== payday.computedNet) amount = args.amount;
+      // A fixed amount is the payday's total; money held back from it would
+      // then be owed twice.
+      if (amount !== undefined && payday.heldBack > 0)
+        throw appError(
+          "CONFLICT",
+          "Money is held back from this payday. Remove the hold back first.",
+        );
     }
     const noteResult = args.note?.trim()
       ? noteSchema.safeParse(args.note)
@@ -283,6 +290,11 @@ export const addReserve = adminMutation({
         );
       if (schedule.oldReserveHeld <= 0)
         throw appError("CONFLICT", "No reserve is held for them.");
+      if (payday.override?.amount != null)
+        throw appError(
+          "CONFLICT",
+          "This payday has a fixed amount. Remove it first (Edit), or choose another payday.",
+        );
       if (payday.status === "paid" || payday.status === "on_hold")
         throw appError("CONFLICT", "Choose a payday that isn't paid yet.");
       await ctx.db.patch(staff._id, { reserveFoldKey: args.paydayKey });
@@ -380,6 +392,11 @@ export const holdBack = adminMutation({
     const payday = schedule.paydays.find((p) => p.key === args.paydayKey);
     if (payday === undefined)
       throw appError("NOT_FOUND", "That payday wasn't found.");
+    if (payday.override?.amount != null)
+      throw appError(
+        "CONFLICT",
+        "This payday has a fixed amount. Remove it first (Edit), or choose another payday.",
+      );
     if (amount.data > payday.outstanding)
       throw appError(
         "INVALID_INPUT",
@@ -466,6 +483,11 @@ export const addHeldBack = adminMutation({
         );
       if (payday.status === "paid" || payday.status === "on_hold")
         throw appError("CONFLICT", "Choose a payday that isn't paid yet.");
+      if (payday.override?.amount != null)
+        throw appError(
+          "CONFLICT",
+          "This payday has a fixed amount. Remove it first (Edit), or choose another payday.",
+        );
       for (const r of rows)
         if (open.has(r._id) && r.paydayKey !== args.paydayKey) {
           await ctx.db.patch(r._id, { releasedKey: args.paydayKey });

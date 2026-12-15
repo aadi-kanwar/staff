@@ -31,7 +31,7 @@ export type PayMode = (typeof PAY_MODES)[number];
 /** Admin-only labels. Never shown to staff. */
 export const PAY_MODE_LABELS: Record<PayMode, string> = {
   monthly_10th: "Monthly (10th)",
-  half_16day: "Half-salary (16-day)",
+  half_16day: "16-day cycle",
   custom: "Custom cycle",
 };
 
@@ -118,7 +118,7 @@ export const RESERVE_DAYS = 10;
  * it's days 1–10 of that month (never the joining month).
  */
 export const ROLLING_RESERVE_DAYS = 10;
-/** Mode A ("Half-salary (16-day)") cycle length. */
+/** Mode A ("16-day cycle") cycle length. */
 export const HALF_CYCLE_DAYS = 16;
 /** How many future paydays a schedule shows by default. */
 export const DEFAULT_UPCOMING = 6;
@@ -431,13 +431,31 @@ export const isReservePayoutKey = (staffId: string, key: string) =>
   key.startsWith(`${staffId}:reserve:`);
 
 /**
- * Value of one paid day: Mode A pays half the salary per 16 days; Mode B and
- * custom cycles pay the salary per 30 days.
+ * 16-day paydays due before this date keep the old rule (half the salary per
+ * 16 days, i.e. ÷ 32 a day): they were worked out and paid that way.
  */
-export function dayRateFor(payMode: PayMode, monthlySalary: number): number {
-  return payMode === "half_16day"
-    ? monthlySalary / 2 / HALF_CYCLE_DAYS
-    : monthlySalary / DAYS_PER_MONTH;
+export const DAY_RATE_30_FROM = "2026-12-16";
+
+/** Days the monthly salary is divided by for one day of this cycle. */
+function divisorFor(payMode: PayMode, paydayIndex?: number): number {
+  return payMode === "half_16day" &&
+    paydayIndex !== undefined &&
+    toRealDate(paydayIndex) < DAY_RATE_30_FROM
+    ? 2 * HALF_CYCLE_DAYS
+    : DAYS_PER_MONTH;
+}
+
+/**
+ * Value of one paid day: the monthly salary ÷ 30, in every pay mode (a
+ * 16-day cycle pays 16 days of it), and for reserves too. (Older 16-day
+ * paydays: see DAY_RATE_30_FROM.)
+ */
+export function dayRateFor(
+  payMode: PayMode,
+  monthlySalary: number,
+  paydayIndex?: number,
+): number {
+  return monthlySalary / divisorFor(payMode, paydayIndex);
 }
 
 /** Exact earning for `paidDays` (one division, so halves stay exact). */
@@ -445,10 +463,9 @@ function earningFor(
   payMode: PayMode,
   monthlySalary: number,
   paidDays: number,
+  paydayIndex?: number,
 ): number {
-  const divisor =
-    payMode === "half_16day" ? 2 * HALF_CYCLE_DAYS : DAYS_PER_MONTH;
-  return (monthlySalary * paidDays) / divisor;
+  return (monthlySalary * paidDays) / divisorFor(payMode, paydayIndex);
 }
 
 /** The terms in force on company day `index` (the joining terms before any change). */
@@ -837,8 +854,9 @@ export function computeSchedule(input: EngineInput): Schedule {
       input.attendanceFrom,
       inReservePeriod,
     );
-    const fullEarning = earningFor(payMode, monthlySalary, tally.days);
-    const earning = earningFor(payMode, monthlySalary, tally.paidDays);
+    const at = cycle.paydayIndex;
+    const fullEarning = earningFor(payMode, monthlySalary, tally.days, at);
+    const earning = earningFor(payMode, monthlySalary, tally.paidDays, at);
     const adjustments = adjustmentsByKey.get(key) ?? [];
     const payments = paymentsByKey.get(key) ?? [];
     const bonus = sumOf(
@@ -898,16 +916,22 @@ export function computeSchedule(input: EngineInput): Schedule {
       payMode,
       payModeLabel: payModeLabel(cycle.terms),
       monthlySalary,
-      dayRate: dayRateFor(payMode, monthlySalary),
+      dayRate: dayRateFor(payMode, monthlySalary, at),
       isFinal: cycle.isFinal,
       tally,
       fullEarning,
       earning,
-      absentDeduction: earningFor(payMode, monthlySalary, tally.counts.absent),
+      absentDeduction: earningFor(
+        payMode,
+        monthlySalary,
+        tally.counts.absent,
+        at,
+      ),
       halfDayDeduction: earningFor(
         payMode,
         monthlySalary,
         tally.counts.half_day * 0.5,
+        at,
       ),
       bonus,
       deduction,

@@ -29,7 +29,7 @@ test("the staff Home calendar marks periods paid, pending, current and upcoming"
     ["2027-05-02", "2027-05-17", "2027-05-17", "upcoming"],
     ["2027-05-18", "2027-06-03", "2027-06-03", "upcoming"],
   ]);
-  expect(before.pending).toBe(15_000);
+  expect(before.pending).toBe(16_000);
 
   const key = (await admin.as.query(api.people.get, { staffId: s.staffId }))!
     .schedule.paydays[0].key;
@@ -42,11 +42,11 @@ test("the staff Home calendar marks periods paid, pending, current and upcoming"
   });
   expect(
     (await s.as.query(api.staff.payCalendar, {})).periods[0],
-  ).toMatchObject({ state: "pending", remaining: 10_000 });
+  ).toMatchObject({ state: "pending", remaining: 11_000 });
   await admin.as.mutation(api.payments.record, {
     staffId: s.staffId,
     paydayKey: key,
-    amount: 10_000,
+    amount: 11_000,
     paidOn: "2027-04-20",
     mode: "cash",
   });

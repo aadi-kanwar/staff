@@ -261,8 +261,12 @@ edited (monthly only from that month on).
   days; a payday on one is paid on 1 Mar, and the next is counted from the
   virtual date.
 - **Engine** (`convex/lib/payroll.ts`): paydays are computed, never stored.
-  Joining Reserve = first 10 days. Half-salary (16-day): cycles of 16 days
-  from join + 10, half the salary each, paid on each cycle's 16th day itself. Monthly (10th): the first cycle to the
+  Joining Reserve = first 10 days. **One day = monthly salary ÷ 30 in every
+  pay mode** (paydays, absences, half days, reserves). 16-day cycle: cycles of
+  16 days from join + 10, each paying 16 days (₹16,000 on ₹30,000), paid on
+  each cycle's 16th day itself. 16-day paydays due before 16 Dec 2026 keep
+  the old rule (half the salary per 16 days, ÷ 32 a day), as they were paid
+  (`DAY_RATE_30_FROM` in `convex/lib/payroll.ts`). Monthly (10th): the first cycle to the
   30th, then whole months, paid on the 10th. Present / paid leave / week-off /
   virtual / unmarked = 1, half-day = 0.5, absent = 0. Rounded to the rupee
   only on each payday's final line.

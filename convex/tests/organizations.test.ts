@@ -281,9 +281,9 @@ describe("reports", () => {
     });
     expect(paydays.totals).toEqual([
       { label: "Paydays", value: 1 },
-      { label: "Net payable (₹)", value: 13_594 },
+      { label: "Net payable (₹)", value: 14_500 },
       { label: "Paid (₹)", value: 5_000 },
-      { label: "Still owed (₹)", value: 8_594 },
+      { label: "Still owed (₹)", value: 9_500 },
     ]);
 
     const payments = await admin.as.mutation(api.reports.exportCsv, {

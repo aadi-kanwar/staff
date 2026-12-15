@@ -450,7 +450,7 @@ describe("moving everyone to the rolling reserve", () => {
       p.dueDate,
       p.net,
     ]);
-    expect(rows[0]).toEqual(["2027-02-10", "2027-02-25", "2027-02-25", 15_000]);
+    expect(rows[0]).toEqual(["2027-02-10", "2027-02-25", "2027-02-25", 16_000]);
     // 26–30 Feb (company calendar) = 5 days, on 10 Mar; with the reserve added, 10 days more.
     expect(rows[1]).toEqual(["2027-02-26", "2027-03-01", "2027-03-10", 5_000]);
     expect(view.schedule.paydays[1].reserveToAdd).toBe(10_000);
@@ -596,5 +596,50 @@ describe("holding back and holding pay", () => {
       date: "2027-04-11",
       status: "absent",
     });
+  });
+
+  test("a payday with a fixed amount can't take the reserve or a hold back", async () => {
+    const { admin, s, due } = await setup();
+    await admin.as.mutation(api.rollingReserve.start, { from: "2027-04-01" });
+    const may = await due("2027-05-10");
+    await admin.as.mutation(api.paydays.change, {
+      staffId: s.staffId,
+      paydayKey: may.key,
+      dueDate: null,
+      amount: 15_000,
+      note: "Agreed",
+    });
+    for (const call of [
+      admin.as.mutation(api.paydays.addReserve, {
+        staffId: s.staffId,
+        paydayKey: may.key,
+        add: true,
+      }),
+      admin.as.mutation(api.paydays.holdBack, {
+        staffId: s.staffId,
+        paydayKey: may.key,
+        amount: 1_000,
+        note: "",
+      }),
+    ])
+      expect(await errorCode(call)).toBe("CONFLICT");
+    // And a payday with money held back from it can't get a fixed amount.
+    const jun = await due("2027-06-10");
+    await admin.as.mutation(api.paydays.holdBack, {
+      staffId: s.staffId,
+      paydayKey: jun.key,
+      amount: 1_000,
+      note: "",
+    });
+    expect(
+      await errorCode(
+        admin.as.mutation(api.paydays.change, {
+          staffId: s.staffId,
+          paydayKey: jun.key,
+          dueDate: null,
+          amount: 20_000,
+        }),
+      ),
+    ).toBe("CONFLICT");
   });
 });

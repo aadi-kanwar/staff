@@ -8,7 +8,7 @@ import {
   setupTest,
 } from "./harness.test-utils";
 
-// Default staff member: joined 2027-03-20 on ₹30,000, Half-salary (16-day).
+// Default staff member: joined 2027-03-20 on ₹30,000, 16-day cycle.
 // Paydays: 15 Apr (30 Mar – 15 Apr), 1 May (16 Apr – 1 May), 17 May… ₹15,000 each.
 async function setup() {
   const t = await setupTest("2027-05-05");
@@ -39,18 +39,18 @@ describe("changing a payday", () => {
       staffId: s.staffId,
       paydayKey: may1.key,
       dueDate: "2027-05-03",
-      amount: 16_000,
+      amount: 17_000,
       note: "Festival top-up",
     });
     const changed = await payday("2027-05-01");
     expect(changed).toMatchObject({
       dueDate: "2027-05-03",
       computedDueDate: "2027-05-01",
-      net: 16_000,
-      computedNet: 15_000,
-      outstanding: 16_000,
+      net: 17_000,
+      computedNet: 16_000,
+      outstanding: 17_000,
       override: {
-        amount: 16_000,
+        amount: 17_000,
         dueDate: "2027-05-03",
         note: "Festival top-up",
       },
@@ -59,22 +59,22 @@ describe("changing a payday", () => {
     // Staff see the new amount and date, with the reason as a line that adds up.
     const history = await s.as.query(api.staff.payments, {});
     const row = history.paydays.find((r) => r.date === "2027-05-03")!;
-    expect(row.amount).toBe(16_000);
+    expect(row.amount).toBe(17_000);
     expect(row.lines).toContainEqual({
       label: "Amount changed: Festival top-up",
       amount: 1_000,
     });
-    expect(row.lines.reduce((a, l) => a + l.amount, 0)).toBe(16_000);
+    expect(row.lines.reduce((a, l) => a + l.amount, 0)).toBe(17_000);
 
     // Can't go below what's already paid.
-    await pay(may1.key, 15_500);
+    await pay(may1.key, 16_500);
     expect(
       await errorCode(
         admin.as.mutation(api.paydays.change, {
           staffId: s.staffId,
           paydayKey: may1.key,
           dueDate: null,
-          amount: 15_000,
+          amount: 16_000,
         }),
       ),
     ).toBe("CONFLICT");
@@ -86,7 +86,7 @@ describe("changing a payday", () => {
           staffId: s.staffId,
           paydayKey: may1.key,
           dueDate: "2027-04-01",
-          amount: 16_000,
+          amount: 17_000,
         }),
       ),
     ).toBe("INVALID_DATE");
@@ -96,10 +96,10 @@ describe("changing a payday", () => {
       staffId: s.staffId,
       paydayKey: may1.key,
       dueDate: "2027-05-01",
-      amount: 16_000,
+      amount: 17_000,
     });
     expect((await payday("2027-05-01")).override).toEqual({
-      amount: 16_000,
+      amount: 17_000,
       dueDate: null,
       note: null,
       release: false,
@@ -123,7 +123,7 @@ describe("changing a payday", () => {
       amount: null,
     });
     const back = await payday("2027-04-15");
-    expect([back.net, back.override]).toEqual([15_000, null]);
+    expect([back.net, back.override]).toEqual([16_000, null]);
   });
 
   test("a change goes with its payday when a salary change replaces that payday", async () => {
@@ -153,19 +153,19 @@ describe("editing payments", () => {
     const { admin, payday, pay } = await setup();
     const apr15 = await payday("2027-04-15");
     const may1 = await payday("2027-05-01");
-    const paymentId = (await pay(apr15.key, 15_000)) as Id<"payments">;
+    const paymentId = (await pay(apr15.key, 16_000)) as Id<"payments">;
     const edit = (
       changes: Partial<{ amount: number; paidOn: string; paydayKey: string }>,
     ) =>
       admin.as.mutation(api.payments.update, {
         paymentId,
         paydayKey: apr15.key,
-        amount: 15_000,
+        amount: 16_000,
         paidOn: "2027-05-04",
         mode: "upi",
         ...changes,
       });
-    expect(await errorCode(edit({ amount: 16_000 }))).toBe("CONFLICT");
+    expect(await errorCode(edit({ amount: 17_000 }))).toBe("CONFLICT");
     expect(await errorCode(edit({ paidOn: "2027-06-01" }))).toBe(
       "INVALID_DATE",
     );
@@ -179,11 +179,11 @@ describe("editing payments", () => {
       mode: "cash",
       note: "Corrected",
     });
-    expect((await payday("2027-04-15")).outstanding).toBe(1_000);
+    expect((await payday("2027-04-15")).outstanding).toBe(2_000);
 
     await edit({ amount: 14_000, paydayKey: may1.key });
-    expect((await payday("2027-04-15")).outstanding).toBe(15_000);
-    expect((await payday("2027-05-01")).outstanding).toBe(1_000);
+    expect((await payday("2027-04-15")).outstanding).toBe(16_000);
+    expect((await payday("2027-05-01")).outstanding).toBe(2_000);
   });
 });
 
@@ -191,7 +191,7 @@ describe("editing adjustments", () => {
   test("work on paid paydays too, but can't leave one overpaid", async () => {
     const { admin, s, payday, pay } = await setup();
     const apr15 = await payday("2027-04-15");
-    await pay(apr15.key, 15_000);
+    await pay(apr15.key, 16_000);
     const add = (type: "bonus" | "deduction", amount: number) =>
       admin.as.mutation(api.adjustments.add, {
         staffId: s.staffId,
@@ -270,7 +270,7 @@ describe("editing reserve periods", () => {
     expect((await get()).schedule.heldReserve).toBe(3_000);
 
     // Moving reserve days into a paid payday would leave it overpaid.
-    await pay((await payday("2027-04-15")).key, 15_000);
+    await pay((await payday("2027-04-15")).key, 16_000);
     expect(await errorCode(edit(held.id, "2027-04-10", "2027-04-12"))).toBe(
       "CONFLICT",
     );

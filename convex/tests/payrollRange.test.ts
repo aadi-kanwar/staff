@@ -31,7 +31,7 @@ test("payroll range: paid and unpaid paydays in any range, what's owed now, and 
   await admin.as.mutation(api.payments.record, {
     staffId: s.staffId,
     paydayKey: await key("2027-05-01"),
-    amount: 15_000,
+    amount: 16_000,
     paidOn: "2027-05-02",
     mode: "upi",
   });
@@ -51,9 +51,9 @@ test("payroll range: paid and unpaid paydays in any range, what's owed now, and 
   expect(may.month).toMatchObject({
     start: "2027-05-01",
     end: "2027-05-31",
-    due: 30_000,
-    pending: 10_000,
-    paid: 20_000,
+    due: 32_000,
+    pending: 11_000,
+    paid: 21_000,
     tickets: 2,
     paidTickets: 1,
   });
@@ -63,8 +63,8 @@ test("payroll range: paid and unpaid paydays in any range, what's owed now, and 
   ]);
   // Owed now, whatever the range: 15 Apr (unpaid) and the rest of 17 May.
   expect(may.owedNow.map((r) => [r.dueDate, r.outstanding])).toEqual([
-    ["2027-04-15", 15_000],
-    ["2027-05-17", 10_000],
+    ["2027-04-15", 16_000],
+    ["2027-05-17", 11_000],
   ]);
 
   // All properties: both people. A range in the future reaches far enough.
@@ -101,9 +101,9 @@ test("payroll range: paid and unpaid paydays in any range, what's owed now, and 
     propertyId: admin.propertyId,
   });
   expect(dash.month).toMatchObject({
-    due: 30_000,
-    pending: 10_000,
-    paid: 20_000,
+    due: 32_000,
+    pending: 11_000,
+    paid: 21_000,
   });
   expect(dash.monthRows.map((r) => r.dueDate)).toEqual([
     "2027-05-01",

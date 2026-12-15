@@ -48,7 +48,7 @@ describe("1. join 20 Mar 2027, Mode A", () => {
     expect(schedule.reserve.status).toBe("held");
   });
 
-  test("paydays are 15 Apr, 1 May, 17 May, 3 Jun (each cycle's 16th day), each ₹15,000 with full attendance", () => {
+  test("paydays are 15 Apr, 1 May, 17 May, 3 Jun (each cycle's 16th day), each ₹16,000 (16 days × salary ÷ 30) with full attendance", () => {
     const first = schedule.paydays.slice(0, 4);
     expect(first.map((p) => p.dueDate)).toEqual([
       "2027-04-15",
@@ -56,7 +56,7 @@ describe("1. join 20 Mar 2027, Mode A", () => {
       "2027-05-17",
       "2027-06-03",
     ]);
-    expect(first.map((p) => p.net)).toEqual([15_000, 15_000, 15_000, 15_000]);
+    expect(first.map((p) => p.net)).toEqual([16_000, 16_000, 16_000, 16_000]);
     expect(first[0].cycleStartDate).toBe("2027-03-30");
     expect(first[0].cycleEndDate).toBe("2027-04-15");
   });
@@ -69,7 +69,7 @@ describe("1. join 20 Mar 2027, Mode A", () => {
 });
 
 describe("2. two Absent days in the 30 Mar – 15 Apr cycle", () => {
-  test("15 Apr pays 15,000 × 14/16 = ₹13,125", () => {
+  test("15 Apr pays 14 days × 30,000 ÷ 30 = ₹14,000", () => {
     const attendance: Record<string, AttendanceStatus> = {
       "2027-04-03": "absent",
       "2027-04-09": "absent",
@@ -84,9 +84,9 @@ describe("2. two Absent days in the 30 Mar – 15 Apr cycle", () => {
     const april = schedule.paydays[0];
     expect(april.dueDate).toBe("2027-04-15");
     expect(april.tally.paidDays).toBe(14);
-    expect(april.net).toBe(13_125);
-    expect(april.absentDeduction).toBe(1_875);
-    expect(schedule.paydays[1].net).toBe(15_000);
+    expect(april.net).toBe(14_000);
+    expect(april.absentDeduction).toBe(2_000);
+    expect(schedule.paydays[1].net).toBe(16_000);
   });
 
   test("a half-day counts 0.5 and the 31st is ignored by pay maths", () => {
@@ -102,7 +102,7 @@ describe("2. two Absent days in the 30 Mar – 15 Apr cycle", () => {
       }),
     );
     expect(schedule.paydays[0].tally.paidDays).toBe(15.5);
-    expect(schedule.paydays[0].net).toBe(Math.round((15_000 * 15.5) / 16));
+    expect(schedule.paydays[0].net).toBe(15_500);
   });
 
   test("an unmarked past day counts as Present but is flagged", () => {
@@ -135,7 +135,7 @@ describe("3. join 4 Feb 2027 (non-leap), Mode A", () => {
     const first = schedule.paydays[0];
     expect(first.paydayIndex).toBe(dayIndex(2027, 2, 29));
     expect(first.dueDate).toBe("2027-03-01");
-    expect(first.net).toBe(15_000); // virtual days count as paid
+    expect(first.net).toBe(16_000); // virtual days count as paid
     expect(first.tally.counts.virtual).toBe(1); // the cycle is 14–29 Feb
   });
 
@@ -145,7 +145,7 @@ describe("3. join 4 Feb 2027 (non-leap), Mode A", () => {
     expect(second.dueDate).toBe("2027-03-15");
     // Its cycle starts on virtual 30 Feb, which is paid.
     expect(second.tally.counts.virtual).toBe(1);
-    expect(second.net).toBe(15_000);
+    expect(second.net).toBe(16_000);
   });
 });
 
@@ -194,7 +194,7 @@ describe("6. revision to ₹36,000 from the cycle starting 2 May", () => {
     today: "2027-04-20",
   };
 
-  test("the 17 May payday pays ₹18,000 and the reserve is unchanged", () => {
+  test("the 17 May payday pays ₹19,200 and the reserve is unchanged", () => {
     const schedule = computeSchedule(
       input({
         ...base,
@@ -212,9 +212,9 @@ describe("6. revision to ₹36,000 from the cycle starting 2 May", () => {
     const byDate = Object.fromEntries(
       schedule.paydays.map((p) => [p.dueDate, p.net]),
     );
-    expect(byDate["2027-05-01"]).toBe(15_000);
-    expect(byDate["2027-05-17"]).toBe(18_000);
-    expect(byDate["2027-06-03"]).toBe(18_000);
+    expect(byDate["2027-05-01"]).toBe(16_000);
+    expect(byDate["2027-05-17"]).toBe(19_200);
+    expect(byDate["2027-06-03"]).toBe(19_200);
     expect(schedule.reserve.amount).toBe(10_000);
   });
 });
@@ -238,9 +238,9 @@ describe("7. mode switch A → B after the 17 May payday", () => {
       .slice(0, 5)
       .map((p) => [p.cycleStartDate, p.cycleEndDate, p.dueDate, p.net]);
     expect(rows).toEqual([
-      ["2027-03-30", "2027-04-15", "2027-04-15", 15_000],
-      ["2027-04-16", "2027-05-01", "2027-05-01", 15_000],
-      ["2027-05-02", "2027-05-17", "2027-05-17", 15_000],
+      ["2027-03-30", "2027-04-15", "2027-04-15", 16_000],
+      ["2027-04-16", "2027-05-01", "2027-05-01", 16_000],
+      ["2027-05-02", "2027-05-17", "2027-05-17", 16_000],
       ["2027-05-18", "2027-05-30", "2027-06-10", 13_000],
       ["2027-06-01", "2027-06-30", "2027-07-10", 30_000],
     ]);
@@ -265,8 +265,8 @@ describe("7. mode switch A → B after the 17 May payday", () => {
       ["2027-04-10", 1_000],
       ["2027-05-10", 30_000],
       ["2027-06-10", 30_000],
-      ["2027-06-16", 15_000],
-      ["2027-07-02", 15_000],
+      ["2027-06-16", 16_000],
+      ["2027-07-02", 16_000],
     ]);
   });
 });
@@ -283,7 +283,7 @@ describe("8. exit mid-cycle", () => {
       {
         id: "p1",
         paydayKey: april,
-        amount: 15_000,
+        amount: 16_000,
         paidOn: "2027-04-15",
         mode: "cash",
       },
@@ -301,12 +301,12 @@ describe("8. exit mid-cycle", () => {
     expect(final.isFinal).toBe(true);
     expect(final.cycleStartDate).toBe("2027-05-02");
     expect(final.cycleEndDate).toBe("2027-05-10");
-    expect(final.earning).toBe((15_000 * 9) / 16); // 8,437.5
-    expect(final.net).toBe(8_438);
+    expect(final.earning).toBe(9_000);
+    expect(final.net).toBe(9_000);
     const s = schedule.settlement!;
     expect(s.reserveAmount).toBe(10_000);
-    expect(s.paydaysOutstanding).toBe(15_000 + 8_438);
-    expect(s.totalOutstanding).toBe(15_000 + 8_438 + 10_000);
+    expect(s.paydaysOutstanding).toBe(16_000 + 9_000);
+    expect(s.totalOutstanding).toBe(16_000 + 9_000 + 10_000);
     expect(s.key).toBe(finalKey(STAFF));
   });
 
@@ -316,7 +316,7 @@ describe("8. exit mid-cycle", () => {
       reserveStatus: "forfeited",
     });
     expect(schedule.settlement!.reserveAmount).toBe(0);
-    expect(schedule.settlement!.totalOutstanding).toBe(15_000 + 8_438);
+    expect(schedule.settlement!.totalOutstanding).toBe(16_000 + 9_000);
   });
 
   test("a Mode B leaver's last monthly payday falls due with the settlement", () => {
@@ -378,7 +378,7 @@ describe("9. adjustments and partial payments", () => {
       }),
     );
     expect(schedule.next!.key).toBe(next);
-    expect(schedule.next!.net).toBe(15_000 + 500 - 2_000);
+    expect(schedule.next!.net).toBe(16_000 + 500 - 2_000);
     expect(schedule.next!.status).toBe("upcoming");
     expect(schedule.pending).toBe(0);
   });
@@ -403,8 +403,8 @@ describe("9. adjustments and partial payments", () => {
     );
     const payday = schedule.paydays[0];
     expect(payday.status).toBe("partially_paid");
-    expect(payday.outstanding).toBe(3_500);
-    expect(schedule.pending).toBe(3_500);
+    expect(payday.outstanding).toBe(4_500);
+    expect(schedule.pending).toBe(4_500);
     expect(schedule.next!.dueDate).toBe("2027-05-01");
   });
 
@@ -417,7 +417,7 @@ describe("9. adjustments and partial payments", () => {
       }),
     );
     expect(due.paydays[0].status).toBe("due");
-    expect(due.pending).toBe(15_000);
+    expect(due.pending).toBe(16_000);
     const paid = computeSchedule(
       input({
         joinDate: "2027-03-20",
@@ -427,7 +427,7 @@ describe("9. adjustments and partial payments", () => {
           {
             id: "p",
             paydayKey: next,
-            amount: 15_000,
+            amount: 16_000,
             paidOn: "2027-04-15",
             mode: "bank",
           },
@@ -449,5 +449,24 @@ describe("9. adjustments and partial payments", () => {
     expect(
       schedule.paydays.filter((p) => p.dueDate > "2027-04-20"),
     ).toHaveLength(6);
+  });
+});
+
+describe("10. one day = salary ÷ 30 (16-day paydays from 16 Dec 2026)", () => {
+  test("earlier 16-day paydays keep half the salary; later ones pay 16 days ÷ 30", () => {
+    const schedule = computeSchedule(
+      input({
+        joinDate: "2026-11-18",
+        terms: [modeA("2026-11-18")],
+        today: "2026-12-01",
+      }),
+    );
+    expect(
+      schedule.paydays.slice(0, 3).map((p) => [p.dueDate, p.net, p.dayRate]),
+    ).toEqual([
+      ["2026-12-13", 15_000, 30_000 / 32],
+      ["2026-12-29", 16_000, 1_000],
+      ["2027-01-15", 16_000, 1_000],
+    ]);
   });
 });
