@@ -14,6 +14,7 @@ import {
   History,
   KeyRound,
   Pencil,
+  PiggyBank,
   ShieldOff,
   Trash2,
   Undo2,
@@ -975,9 +976,12 @@ export function PaydaysTab({ data }: Props) {
               targets={data.adjustmentTargets}
               defaultTarget={data.defaultAdjustmentTarget}
             />
+            <HoldBackDialog data={data} />
           </div>
         ) : null}
       </div>
+      {editable ? <PayHoldCard data={data} /> : null}
+      <HeldBackCard data={data} />
       {schedule.oldReserveHeld > 0 ? (
         <Card>
           <CardBody className="flex flex-col gap-1">
@@ -1093,6 +1097,8 @@ export function PaydaysTab({ data }: Props) {
                         reserveAdded={
                           row.reserveAdded ? row.reserveIncluded : 0
                         }
+                        heldBackToAdd={row.heldBackToAdd}
+                        heldBackPaid={row.heldBackPaid}
                       />
                     ) : null}
                     {editable && row.holdable ? (
@@ -1130,6 +1136,267 @@ export function PaydaysTab({ data }: Props) {
 }
 
 /** A leaver's payday under the rolling reserve: release it to be paid, or put it back on hold. */
+/** "Hold pay": all their unpaid pay waits for a decision; attendance can't be marked. */
+function PayHoldCard({ data }: Props) {
+  const { profile, schedule } = data;
+  const setHold = useMutation(api.paydays.setPayHold);
+  const { busy, run } = useRun();
+  const [open, setOpen] = useState(false);
+  if (profile.payHeldSince)
+    return (
+      <Banner
+        tone="warning"
+        title={`Pay on hold since ${formatDay(profile.payHeldSince, "d MMM yyyy")}`}
+        action={
+          <Button
+            variant="secondary"
+            loading={busy}
+            onClick={() =>
+              run(
+                () => setHold({ staffId: profile.staffId, hold: false }),
+                "Hold taken off.",
+              )
+            }
+          >
+            <Icon icon={CirclePlay} />
+            Take hold off
+          </Button>
+        }
+      >
+        {formatINR(schedule.onHold)} waits for your decision: release single
+        paydays below, or take the hold off. Their attendance can&apos;t be
+        marked while this is on. If they&apos;ve left, set their last working
+        day.
+      </Banner>
+    );
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" className="self-start">
+          <Icon icon={CirclePause} />
+          Hold pay
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        title={`Hold ${profile.name}'s pay`}
+        description="For someone who stopped coming without notice, or whose pay you need to stop for now."
+      >
+        <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-foreground-secondary">
+          <li>
+            Every payday not fully paid goes on hold: not owed, no reminders.
+            You can still release single paydays.
+          </li>
+          <li>Their attendance can&apos;t be marked while it&apos;s on.</li>
+          <li>Take the hold off at any time to go back to normal.</li>
+        </ul>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
+          <Button
+            variant="destructive"
+            loading={busy}
+            onClick={async () => {
+              if (
+                await run(
+                  () => setHold({ staffId: profile.staffId, hold: true }),
+                  "Pay on hold.",
+                )
+              )
+                setOpen(false);
+            }}
+          >
+            Hold pay
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** "Hold back": takes an amount off a payday not paid yet, to pay later. */
+function HoldBackDialog({
+  data,
+  defaultKey,
+  triggerLabel = "Hold back",
+}: Props & { defaultKey?: string; triggerLabel?: string }) {
+  const { profile, schedule } = data;
+  const holdBack = useMutation(api.paydays.holdBack);
+  const { busy, run } = useRun();
+  const choices = schedule.paydays
+    .filter((p) => p.outstanding > 0 && p.status !== "on_hold")
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState("");
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const chosen = choices.find((p) => p.key === key) ?? null;
+  if (choices.length === 0) return null;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) {
+          setKey(
+            choices.find((p) => p.key === defaultKey)?.key ??
+              choices.find((p) => p.dueDate >= data.today)?.key ??
+              choices[0].key,
+          );
+          setAmount("");
+          setNote("");
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="secondary">
+          <Icon icon={PiggyBank} />
+          {triggerLabel}
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        title="Hold back"
+        description="Takes an amount off a payday. It stays owed: add it to a later payout with “Add held back to payout”, or it's paid with the final settlement."
+      >
+        <form
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const value = Number(amount);
+            if (
+              await run(
+                () =>
+                  holdBack({
+                    staffId: profile.staffId,
+                    paydayKey: key,
+                    amount: value,
+                    note: note.trim(),
+                  }),
+                `Held back ${formatINR(value)}.`,
+              )
+            )
+              setOpen(false);
+          }}
+        >
+          <Field id="hold-back-payday" label="From the payday of">
+            {(p) => (
+              <NativeSelect
+                {...p}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              >
+                {choices.map((c) => (
+                  <option key={c.key} value={c.key}>
+                    {formatDay(c.dueDate, "d MMM yyyy")} ·{" "}
+                    {formatINR(c.outstanding)} left
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+          <Field
+            id="hold-back-amount"
+            label="Amount (₹)"
+            hint={
+              chosen ? `At most ${formatINR(chosen.outstanding)}.` : undefined
+            }
+          >
+            {(p) => (
+              <Input
+                {...p}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
+            )}
+          </Field>
+          <Field id="hold-back-note" label="Note (optional)">
+            {(p) => (
+              <Input
+                {...p}
+                value={note}
+                maxLength={200}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            )}
+          </Field>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost">Cancel</Button>
+            </DialogClose>
+            <Button type="submit" loading={busy}>
+              Hold back
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Money held back: what's still held (with Remove) and what was paid later. */
+function HeldBackCard({ data }: Props) {
+  const { schedule, profile } = data;
+  const remove = useMutation(api.paydays.removeHoldBack);
+  const { busy, run } = useRun();
+  if (schedule.holdBacks.length === 0) return null;
+  const editable = profile.status === "active";
+  return (
+    <Card>
+      <CardBody className="flex flex-col gap-2">
+        <span className="text-sm text-foreground-secondary">Held back</span>
+        <span className="tabular font-serif text-2xl">
+          {formatINR(schedule.heldBack)}
+        </span>
+        <span className="text-sm text-foreground-secondary">
+          Not due. When you pay a payday, choose “Add held back to payout” to
+          pay it with that salary.
+        </span>
+        <ul className="divide-y divide-border text-sm">
+          {schedule.holdBacks.map((h) => (
+            <li
+              key={h.holdBackId}
+              className="flex flex-wrap items-center gap-2 py-2"
+            >
+              <span className="flex flex-1 flex-col">
+                <span className="tabular font-medium">
+                  {formatINR(h.amount)}
+                </span>
+                <span className="text-foreground-secondary">
+                  {h.fromDate
+                    ? `From the payday of ${formatDay(h.fromDate, "d MMM yyyy")}`
+                    : "From a payday"}
+                  {h.paidWithDate
+                    ? ` · paid with ${formatDay(h.paidWithDate, "d MMM yyyy")}`
+                    : " · held"}
+                  {h.note ? ` · ${h.note}` : ""}
+                </span>
+              </span>
+              {editable && !h.paidWithDate ? (
+                <Button
+                  variant="ghost"
+                  loading={busy}
+                  onClick={() =>
+                    run(
+                      () => remove({ holdBackId: h.holdBackId }),
+                      "Removed: it's owed on its payday again.",
+                    )
+                  }
+                >
+                  Remove
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </CardBody>
+    </Card>
+  );
+}
+
 function HoldButton({
   staffId,
   paydayKey,
@@ -1628,7 +1895,7 @@ function RollingReserveCard({ data }: Props) {
     profile.status === "active" && profile.lastWorkingDay === null;
   return (
     <>
-      <SectionTitle description="Each month is paid in full on the 10th of the next, so days 1–10 of the month are worked but not paid yet. To keep some of it back, add a deduction to that payday before paying.">
+      <SectionTitle description="Each month is paid in full on the 10th of the next, so days 1–10 of the month are worked but not paid yet. To keep some back, hold back an amount from that payday before paying: it stays owed and is paid later.">
         Rolling reserve
       </SectionTitle>
       <Card>
@@ -1668,12 +1935,10 @@ function RollingReserveCard({ data }: Props) {
           )}
           {editable && rolling?.paydayKey ? (
             <div className="self-start">
-              <AddAdjustmentDialog
-                staffId={profile.staffId}
-                targets={data.adjustmentTargets}
-                defaultTarget={rolling.paydayKey}
-                defaultType="deduction"
-                triggerLabel="Deduct before paying"
+              <HoldBackDialog
+                data={data}
+                defaultKey={rolling.paydayKey}
+                triggerLabel="Hold back before paying"
               />
             </div>
           ) : null}

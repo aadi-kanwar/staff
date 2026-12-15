@@ -17,7 +17,7 @@ import { appError } from "./lib/errors";
 import { adminMutation, adminQuery, type AdminViewer } from "./lib/functions";
 import { isoDateSchema } from "./lib/inputRules";
 import { ATTENDANCE_STATUSES, type AttendanceStatus } from "./lib/payroll";
-import { allStaff, loadStaff, worksOn } from "./lib/staffData";
+import { allStaff, loadStaff, markable, worksOn } from "./lib/staffData";
 import { todayInIndia } from "./lib/time";
 import { vAttendanceStatus } from "./lib/validators";
 
@@ -73,6 +73,11 @@ export async function setMark(
       "CONFLICT",
       `${staff.name} has left; their attendance can't be changed.`,
     );
+  if (staff.payHeldSince !== undefined)
+    throw appError(
+      "CONFLICT",
+      `${staff.name}'s pay is on hold, so their attendance can't be marked. Take the hold off first.`,
+    );
   const existing = await markOf(ctx, staff._id, date);
   if (existing?.status === status) return false;
   const now = Date.now();
@@ -109,7 +114,7 @@ export const day = adminQuery({
   handler: async (ctx, args) => {
     const date = checkDate(args.date);
     const staff = (await allStaff(ctx, ctx.admin)).filter(
-      (s) => s.status === "active" && worksOn(s, date),
+      (s) => s.status === "active" && markable(s, date),
     );
     const propertyName = propertyNames(ctx.admin);
     const rows = await Promise.all(
@@ -198,6 +203,7 @@ export const month = adminQuery({
         countsForPay: fromRealDate(date) !== null,
         unmarked:
           working &&
+          staff.payHeldSince === undefined &&
           status === null &&
           date < today &&
           date >= staff.attendanceFrom,
@@ -213,6 +219,8 @@ export const month = adminQuery({
         name: staff.name,
         status: staff.status,
         joinDate: staff.joinDate,
+        /** Pay on hold: attendance can't be marked. */
+        payHeld: staff.payHeldSince !== undefined,
       },
       month: args.month,
       days,

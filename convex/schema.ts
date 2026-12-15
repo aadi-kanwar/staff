@@ -112,6 +112,8 @@ export default defineSchema({
     rollingFrom: v.optional(v.string()),
     /** Rolling reserve: the payday (key) the old reserve was added to ("Add reserve to payout"). */
     reserveFoldKey: v.optional(v.string()),
+    /** "Hold pay": since this date all their unpaid pay waits for a decision and attendance can't be marked. */
+    payHeldSince: v.optional(v.string()),
     reserveStatus: vReserveStatus,
     reserveForfeitReason: v.optional(v.string()),
     /** Set when the Joining Reserve was paid out early: the payout key it was paid under. */
@@ -241,6 +243,18 @@ export default defineSchema({
   })
     .index("by_staff", ["staffId"])
     .index("by_payday", ["paydayKey"]),
+
+  // Money held back from a payday to be paid later ("Hold back"): owed
+  // again on `releasedKey` once added to a payout, else with the final settlement.
+  holdBacks: defineTable({
+    staffId: v.id("staff"),
+    amount: v.number(), // whole rupees, > 0
+    note: v.string(),
+    paydayKey: v.string(),
+    releasedKey: v.optional(v.string()),
+    createdBy: v.optional(v.id("users")),
+    createdAt: v.number(),
+  }).index("by_staff", ["staffId"]),
 
   payments: defineTable({
     staffId: v.id("staff"),

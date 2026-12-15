@@ -10,7 +10,7 @@ export function paydayRow(
   staff: Doc<"staff">,
   p: Payday,
   today: string,
-  schedule?: Pick<Schedule, "oldReserveHeld">,
+  schedule?: Pick<Schedule, "oldReserveHeld" | "heldBack" | "holdBacks">,
 ) {
   const canTakeReserve =
     staff.status === "active" &&
@@ -52,6 +52,16 @@ export function paydayRow(
     reserveToAdd: canTakeReserve ? (schedule?.oldReserveHeld ?? 0) : 0,
     /** The old reserve was added to this payday (it can be taken off again). */
     reserveAdded: staff.reserveFoldKey === p.key,
+    /** Held back from this payday, to be paid later. */
+    heldBack: p.heldBack,
+    /** Held back earlier, paid with this payday ("Take held back off" undoes it). */
+    heldBackPaid: p.heldBackPaid,
+    /** Held back on other paydays, which "Add held back to payout" adds here. */
+    heldBackToAdd: canTakeReserve
+      ? (schedule?.holdBacks ?? [])
+          .filter((h) => h.paydayKey !== p.key)
+          .reduce((a, h) => a + h.amount, 0)
+      : 0,
     /** A leaver's payday that waits for the admin's decision (rolling reserve). */
     holdable: p.holdable,
     net: p.net,
@@ -93,6 +103,7 @@ export function settlementRow(
     dueDate: s.dueDate,
     lastPaidOn: lastPaidOn(s.payments),
     reserveAmount: s.reserveAmount,
+    heldBack: s.heldBack,
     unsettledTotal: s.unsettledTotal,
     net: s.extrasNet,
     paid: s.extrasPaid,
@@ -194,6 +205,8 @@ export async function paydaysBetween(
     name: string;
     propertyId: Doc<"staff">["propertyId"];
     amount: number;
+    /** Held back from paydays (not added to a payout yet). */
+    heldBack: number;
   }[] = [];
   const figures = {
     due: 0,
@@ -213,12 +226,16 @@ export async function paydaysBetween(
     if (schedule.settlement && schedule.settlement.extrasNet !== 0)
       lines.push(settlementRow(staff, schedule, today));
     figures.onHold += schedule.onHold;
-    if (schedule.oldReserveHeld > 0 && staff.status === "active")
+    if (
+      (schedule.oldReserveHeld > 0 || schedule.heldBack > 0) &&
+      staff.status === "active"
+    )
       oldReserves.push({
         staffId: staff._id,
         name: staff.name,
         propertyId: staff.propertyId,
         amount: schedule.oldReserveHeld,
+        heldBack: schedule.heldBack,
       });
     for (const row of lines) {
       const held = row.status === "on_hold";

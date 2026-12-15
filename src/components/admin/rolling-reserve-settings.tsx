@@ -46,6 +46,7 @@ export function RollingReserveSettings() {
     ? {
         month: formatMonth(chosen),
         reserve: `1–10 ${formatDay(`${chosen}-01`, "MMM")}`,
+        nextReserve: `1–10 ${formatDay(`${addMonths(chosen, 1)}-01`, "MMM")}`,
         payday: formatDay(`${addMonths(chosen, 1)}-10`, "d MMM"),
       }
     : null;
@@ -212,20 +213,24 @@ export function RollingReserveSettings() {
                     {example ? (
                       <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-foreground-secondary">
                         <li>
-                          Everyone ({data.toMove}) is paid monthly from{" "}
-                          {example.month}. A shorter pay cycle running then ends
-                          the day before and is paid as usual.
+                          Everyone ({data.toMove}) moves to monthly pay in{" "}
+                          {example.month}. Shorter pay cycles whose payday in{" "}
+                          {example.month} has already come stay as they are; the
+                          rest of {example.month} is paid on {example.payday}.
+                          (Press it in that month, after the last shorter payday
+                          you want to keep.)
                         </li>
                         <li>
-                          {example.month}&apos;s salary is paid in full on{" "}
-                          {example.payday}. A Joining Reserve still held stays
-                          held (not due) until you add it to a payout with “Add
-                          reserve to payout”.
+                          A Joining Reserve still held stays held (not due)
+                          until you add it to a payout with “Add reserve to
+                          payout”, e.g. on {example.payday}.
                         </li>
                         <li>
-                          The reserve is then {example.reserve}, and so on each
-                          month (for someone with a Joining Reserve still held,
-                          once it is added to a payout).
+                          The reserve is then {example.reserve} for those
+                          already paid monthly, and {example.nextReserve} for
+                          the others, and so on each month (for someone with a
+                          Joining Reserve still held, once it is added to a
+                          payout).
                         </li>
                         <li>
                           People who join from then on have no Joining Reserve.

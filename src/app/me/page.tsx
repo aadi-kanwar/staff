@@ -101,8 +101,16 @@ export default function StaffHome() {
 
       {home.onHold > 0 ? (
         <Banner tone="info" title="Pay on hold">
-          {formatINR(home.onHold)} of your pay is on hold while your exit is
-          reviewed.
+          {home.payHeld
+            ? `${formatINR(home.onHold)} of your pay is on hold. Please contact the office.`
+            : `${formatINR(home.onHold)} of your pay is on hold while your exit is reviewed.`}
+        </Banner>
+      ) : null}
+
+      {home.heldBack > 0 ? (
+        <Banner tone="info" title="Held back">
+          {formatINR(home.heldBack)} of your pay is held back and will be paid
+          later.
         </Banner>
       ) : null}
 

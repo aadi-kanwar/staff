@@ -156,6 +156,19 @@ export type AdjustmentInput = {
   date: string;
 };
 
+/**
+ * Money held back from a payday (paid later): taken off `paydayKey`, owed
+ * again on `releasedKey` once the admin adds it to a payout ("Add held back
+ * to payout"), else with the final settlement.
+ */
+export type HoldBackInput = {
+  id: string;
+  amount: number;
+  paydayKey: string;
+  releasedKey?: string;
+  note: string;
+};
+
 export type PaymentInput = {
   id: string;
   paydayKey: string;
@@ -216,6 +229,10 @@ export type EngineInput = {
    * periods still held are paid with it; the rolling reserve starts then.
    */
   reserveFoldKey?: string | null;
+  /** Money held back from paydays (see HoldBackInput). */
+  holdBacks?: HoldBackInput[];
+  /** The admin put all their pay on hold ("Hold pay"): unpaid paydays wait for a decision. */
+  payHeld?: boolean;
 };
 
 export type DayCounts = Record<AttendanceStatus, number> & {
@@ -264,6 +281,10 @@ export type Payday = {
   advance: number;
   /** Reserve held before the move to the rolling reserve, paid with this payday (exact). */
   reserveIncluded: number;
+  /** Held back from this payday, to be paid later. */
+  heldBack: number;
+  /** Money held back earlier, paid with this payday. */
+  heldBackPaid: number;
   adjustments: AdjustmentInput[];
   payments: PaymentInput[];
   /** What to pay: the admin's fixed amount if set, else computedNet. */
@@ -348,9 +369,11 @@ export type FinalSettlement = {
   lastWorkingDay: string;
   reserveAmount: number;
   reserveIncluded: boolean;
+  /** Money held back from paydays and not paid yet. */
+  heldBack: number;
   unsettledAdjustments: AdjustmentInput[];
   unsettledTotal: number;
-  /** Reserve + unsettled adjustments, rounded. Paid against `key`. */
+  /** Reserve + held back + unsettled adjustments, rounded. Paid against `key`. */
   extrasNet: number;
   extrasPaid: number;
   extrasOutstanding: number;
@@ -375,6 +398,9 @@ export type Schedule = {
   reservePayouts: ReservePayout[];
   /** Reserve pay still held back (joining + later periods, not forfeited and not paid out). Rounded. */
   heldReserve: number;
+  /** Held back from paydays, not added to a payout yet. */
+  heldBack: number;
+  holdBacks: HoldBackInput[];
   /** Company owes now: Σ outstanding of cycle paydays due on or before today. Excludes the reserve and pay on hold. */
   pending: number;
   /** The rolling reserve now (days 1–10 of a month), or null (also while an old reserve is still held). */
@@ -795,6 +821,7 @@ export function computeSchedule(input: EngineInput): Schedule {
             sumOf(oldPeriods, (p) => p.exactAmount),
         );
 
+  const holdBacks = input.holdBacks ?? [];
   const usedKeys = new Set<string>();
   const paydays: Payday[] = cycles.map((cycle, index) => {
     const { payMode, monthlySalary } = cycle.terms;
@@ -827,8 +854,22 @@ export function computeSchedule(input: EngineInput): Schedule {
       (a) => a.amount,
     );
     const reserveIncluded = index === foldIndex ? foldExact : 0;
+    const heldBack = sumOf(
+      holdBacks.filter((h) => h.paydayKey === key),
+      (h) => h.amount,
+    );
+    const heldBackPaid = sumOf(
+      holdBacks.filter((h) => h.releasedKey === key),
+      (h) => h.amount,
+    );
     const computedNet = Math.round(
-      earning + reserveIncluded + bonus - deduction - advance,
+      earning +
+        reserveIncluded +
+        heldBackPaid -
+        heldBack +
+        bonus -
+        deduction -
+        advance,
     );
     const o = overrideByKey.get(key);
     const net = o?.amount ?? computedNet;
@@ -837,11 +878,13 @@ export function computeSchedule(input: EngineInput): Schedule {
     const dueDate = o?.dueDate ?? computedDueDate;
     // A leaver's pay that was due after their last day is kept back until
     // the admin decides (rolling reserve): released, or a fixed amount set.
+    // All pay is also on hold while the admin has "Hold pay" on.
     const holdable =
-      rollingIndex !== null &&
-      lastIndex !== null &&
-      cycle.paydayIndex > lastIndex &&
-      cycle.endIndex >= rollingIndex;
+      input.payHeld === true ||
+      (rollingIndex !== null &&
+        lastIndex !== null &&
+        cycle.paydayIndex > lastIndex &&
+        cycle.endIndex >= rollingIndex);
     const decided = o?.release === true || o?.amount !== undefined;
     const onHold = holdable && !decided && net - paid > 0;
     return {
@@ -870,6 +913,8 @@ export function computeSchedule(input: EngineInput): Schedule {
       deduction,
       advance,
       reserveIncluded,
+      heldBack,
+      heldBackPaid,
       adjustments,
       payments,
       net,
@@ -951,6 +996,11 @@ export function computeSchedule(input: EngineInput): Schedule {
     ...paydays.map((p) => p.key),
     ...reservePayouts.map((p) => p.key),
   ]);
+  // Held back and not added to a payout yet (owed with the final settlement).
+  const heldBackOpen = holdBacks.filter(
+    (h) => !h.releasedKey || !keys.has(h.releasedKey),
+  );
+  const heldBack = sumOf(heldBackOpen, (h) => h.amount);
   const fKey = finalKey(input.staffId);
   // Past entries for dates with no pay period (pastKey) are history only.
   const past = pastKey(input.staffId);
@@ -961,8 +1011,12 @@ export function computeSchedule(input: EngineInput): Schedule {
     paydays.filter((p) => p.dueDate <= input.today && p.status !== "on_hold"),
     (p) => p.outstanding,
   );
+  // ("Hold pay": only what has fallen due counts; later paydays wait too.)
   const onHold = sumOf(
-    paydays.filter((p) => p.status === "on_hold"),
+    paydays.filter(
+      (p) =>
+        p.status === "on_hold" && (!input.payHeld || p.dueDate <= input.today),
+    ),
     (p) => p.outstanding,
   );
 
@@ -971,7 +1025,13 @@ export function computeSchedule(input: EngineInput): Schedule {
   let rolling: RollingReserve | null = null;
   if (rollingIndex !== null && lastIndex === null && oldReserveHeld === 0) {
     const month = rollingReserveMonth(todayIndex);
-    if (month >= rollingIndex && month > monthStart(joinIndex)) {
+    // Only months paid monthly from their 1st (a shorter cycle still running
+    // in the month of the move pays those days itself).
+    if (
+      month >= rollingIndex &&
+      month > monthStart(joinIndex) &&
+      termsOn(input.terms, month).payMode === "monthly_10th"
+    ) {
       const from = Math.max(month, earningStartIndex);
       const to = month + ROLLING_RESERVE_DAYS - 1;
       let exactAmount = 0;
@@ -1014,7 +1074,7 @@ export function computeSchedule(input: EngineInput): Schedule {
     // later reserve period still held.
     const reserveExact = joiningHeldExact + periodsHeldExact;
     const unsettledTotal = adjustmentEffect(unsettledAdjustments);
-    const extrasNet = Math.round(reserveExact + unsettledTotal);
+    const extrasNet = Math.round(reserveExact + unsettledTotal + heldBack);
     const payments = paymentsByKey.get(fKey) ?? [];
     const extrasPaid = sumOf(payments, (p) => p.amount);
     const paydaysOutstanding = sumOf(paydays, (p) => p.outstanding);
@@ -1024,6 +1084,7 @@ export function computeSchedule(input: EngineInput): Schedule {
       dueDate: toRealDate(lastIndex + 1),
       lastWorkingDay: input.lastWorkingDay,
       reserveAmount: Math.round(reserveExact),
+      heldBack,
       reserveIncluded: reserveIncluded || periodsHeldExact > 0,
       unsettledAdjustments,
       unsettledTotal,
@@ -1046,6 +1107,8 @@ export function computeSchedule(input: EngineInput): Schedule {
     reservePeriods,
     reservePayouts,
     heldReserve,
+    heldBack,
+    holdBacks: heldBackOpen,
     pending,
     rolling,
     oldReserveHeld,

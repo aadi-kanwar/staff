@@ -349,6 +349,12 @@ export default function PayrollPage() {
                                 ? row.reserveIncluded
                                 : 0
                             }
+                            heldBackToAdd={
+                              row.kind === "payday" ? row.heldBackToAdd : 0
+                            }
+                            heldBackPaid={
+                              row.kind === "payday" ? row.heldBackPaid : 0
+                            }
                           />
                         ) : null}
                         {row.kind === "payday" && row.editable ? (

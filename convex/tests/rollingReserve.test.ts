@@ -184,11 +184,20 @@ describe("moving everyone to the rolling reserve", () => {
     }))!;
     expect(view.schedule.rollingFrom).toBe("2027-03-01");
     expect(view.current.payMode).toBe("monthly_10th");
-    // (The 16-day cycle running then is cut short and paid as usual.)
+    // 16-day paydays of March already passed stay (paid to 14 Mar); the rest
+    // of March (15–30, 16 days) is paid on 10 Apr.
     const march = view.schedule.paydays.find(
       (p) => p.dueDate === "2027-04-10",
     )!;
-    expect(march.cycleStartDate).toBe("2027-03-01");
+    expect([march.cycleStartDate, march.cycleEndDate, march.net]).toEqual([
+      "2027-03-15",
+      "2027-03-30",
+      16_000,
+    ]);
+    expect(
+      view.schedule.paydays.find((p) => p.dueDate === "2027-03-14")
+        ?.cycleStartDate,
+    ).toBe("2027-03-01");
     // The old Joining Reserve stays held, on its own, until added to a payout.
     expect(march.reserveIncluded).toBe(0);
     expect(march.reserveToAdd).toBe(10_000);
@@ -208,7 +217,15 @@ describe("moving everyone to the rolling reserve", () => {
       true,
     ]);
     expect(added.schedule.heldReserve).toBe(0);
-    expect(added.schedule.rolling?.startDate).toBe("2027-03-01");
+    // No rolling reserve in March (1–14 was paid on the 16-day cycle); it
+    // starts with 1–10 April.
+    expect(added.schedule.rolling).toBeNull();
+    setToday("2027-04-12");
+    expect(
+      (await admin.as.query(api.people.get, { staffId: s.staffId }))!.schedule
+        .rolling?.startDate,
+    ).toBe("2027-04-01");
+    setToday("2027-03-20");
     // It can be taken off again.
     await admin.as.mutation(api.paydays.addReserve, {
       staffId: s.staffId,
@@ -414,5 +431,170 @@ describe("moving everyone to the rolling reserve", () => {
       (await get()).schedule.paydays.find((p) => p.key === march.key)!
         .reserveAdded,
     ).toBe(true);
+  });
+
+  test("a 16-day payday on the 25th stays; the 5 days left are paid on the 10th", async () => {
+    const t = await setupTest("2027-02-27");
+    const admin = await createAdmin(t);
+    const s = await createStaffMember(t, admin, {
+      joinDate: "2027-01-30",
+      payMode: "half_16day",
+    });
+    await admin.as.mutation(api.rollingReserve.start, { from: "2027-02-01" });
+    const view = (await admin.as.query(api.people.get, {
+      staffId: s.staffId,
+    }))!;
+    const rows = view.schedule.paydays.map((p) => [
+      p.cycleStartDate,
+      p.cycleEndDate,
+      p.dueDate,
+      p.net,
+    ]);
+    expect(rows[0]).toEqual(["2027-02-10", "2027-02-25", "2027-02-25", 15_000]);
+    // 26–30 Feb (company calendar) = 5 days, on 10 Mar; with the reserve added, 10 days more.
+    expect(rows[1]).toEqual(["2027-02-26", "2027-03-01", "2027-03-10", 5_000]);
+    expect(view.schedule.paydays[1].reserveToAdd).toBe(10_000);
+  });
+});
+
+describe("holding back and holding pay", () => {
+  async function setup() {
+    const t = await setupTest("2027-04-12");
+    const admin = await createAdmin(t);
+    const s = await createStaffMember(t, admin, {
+      joinDate: "2027-01-01",
+      payMode: "monthly_10th",
+    });
+    const get = async () =>
+      (await admin.as.query(api.people.get, { staffId: s.staffId }))!;
+    const due = async (date: string) =>
+      (await get()).schedule.paydays.find((p) => p.dueDate === date)!;
+    return { t, admin, s, get, due };
+  }
+
+  test("held back money stays owed and is paid with a later payout", async () => {
+    const { admin, s, get, due } = await setup();
+    const apr = await due("2027-04-10");
+    expect(
+      await errorCode(
+        admin.as.mutation(api.paydays.holdBack, {
+          staffId: s.staffId,
+          paydayKey: apr.key,
+          amount: apr.outstanding + 1,
+          note: "",
+        }),
+      ),
+    ).toBe("INVALID_INPUT");
+    await admin.as.mutation(api.paydays.holdBack, {
+      staffId: s.staffId,
+      paydayKey: apr.key,
+      amount: 3_000,
+      note: "Kept as reserve",
+    });
+    expect((await due("2027-04-10")).net).toBe(apr.net - 3_000);
+    expect((await get()).schedule.heldBack).toBe(3_000);
+    const payroll = await admin.as.query(api.paydays.range, {
+      from: "2027-04-01",
+      to: "2027-05-31",
+    });
+    expect(payroll.oldReserves.map((r) => r.heldBack)).toEqual([3_000]);
+
+    const may = await due("2027-05-10");
+    expect(may.heldBackToAdd).toBe(3_000);
+    await admin.as.mutation(api.paydays.addHeldBack, {
+      staffId: s.staffId,
+      paydayKey: may.key,
+      add: true,
+    });
+    expect((await due("2027-05-10")).net).toBe(may.net + 3_000);
+    expect((await get()).schedule.heldBack).toBe(0);
+    const row = (await get()).schedule.holdBacks[0];
+    expect(row.paidWithDate).toBe("2027-05-10");
+    expect(
+      await errorCode(
+        admin.as.mutation(api.paydays.removeHoldBack, {
+          holdBackId: row.holdBackId,
+        }),
+      ),
+    ).toBe("CONFLICT");
+    // Taken off again, then removed: owed on April's payday again.
+    await admin.as.mutation(api.paydays.addHeldBack, {
+      staffId: s.staffId,
+      paydayKey: may.key,
+      add: false,
+    });
+    await admin.as.mutation(api.paydays.removeHoldBack, {
+      holdBackId: row.holdBackId,
+    });
+    expect((await due("2027-04-10")).net).toBe(apr.net);
+  });
+
+  test("held back money is paid with the final settlement", async () => {
+    const { admin, s, get, due } = await setup();
+    const apr = await due("2027-04-10");
+    await admin.as.mutation(api.paydays.holdBack, {
+      staffId: s.staffId,
+      paydayKey: apr.key,
+      amount: 2_000,
+      note: "",
+    });
+    await admin.as.mutation(api.people.setLastWorkingDay, {
+      staffId: s.staffId,
+      lastWorkingDay: "2027-04-20",
+    });
+    const settlement = (await get()).schedule.settlement!;
+    expect(settlement.heldBack).toBe(2_000);
+    expect(settlement.extrasNet).toBe(settlement.reserveAmount + 2_000);
+  });
+
+  test("hold pay: everything unpaid waits, and attendance can't be marked", async () => {
+    const { admin, s, get } = await setup();
+    const before = (await get()).schedule.pending;
+    expect(before).toBeGreaterThan(0);
+    await admin.as.mutation(api.paydays.setPayHold, {
+      staffId: s.staffId,
+      hold: true,
+    });
+    const held = await get();
+    expect(held.profile.payHeldSince).toBe("2027-04-12");
+    expect(held.schedule.pending).toBe(0);
+    expect(held.schedule.onHold).toBeGreaterThanOrEqual(before);
+    expect(
+      held.schedule.paydays
+        .filter((p) => p.outstanding > 0)
+        .every((p) => p.status === "on_hold"),
+    ).toBe(true);
+    expect(
+      await errorCode(
+        admin.as.mutation(api.attendance.setOne, {
+          staffId: s.staffId,
+          date: "2027-04-11",
+          status: "absent",
+        }),
+      ),
+    ).toBe("CONFLICT");
+    const day = await admin.as.query(api.attendance.day, {
+      date: "2027-04-11",
+    });
+    expect(day.rows.length).toBe(0);
+    // One payday can still be released.
+    const first = held.schedule.paydays.find((p) => p.status === "on_hold")!;
+    await admin.as.mutation(api.paydays.decideHold, {
+      staffId: s.staffId,
+      paydayKey: first.key,
+      release: true,
+    });
+    expect((await get()).schedule.pending).toBe(first.outstanding);
+    // Off again: back to normal.
+    await admin.as.mutation(api.paydays.setPayHold, {
+      staffId: s.staffId,
+      hold: false,
+    });
+    expect((await get()).schedule.pending).toBe(before);
+    await admin.as.mutation(api.attendance.setOne, {
+      staffId: s.staffId,
+      date: "2027-04-11",
+      status: "absent",
+    });
   });
 });
