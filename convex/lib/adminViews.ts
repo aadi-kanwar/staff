@@ -6,17 +6,56 @@ import type { Payday, Schedule } from "./payroll";
 import { allStaff, scheduleFor } from "./staffData";
 
 /** One payday as the admin payroll screens show it (admin only: includes cycle details). */
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+/** "2027-01-10" → "10 Jan". */
+const dayMonth = (date: string) =>
+  `${Number(date.slice(8))} ${MONTHS[Number(date.slice(5, 7)) - 1]}`;
+
+function reserveNoteFor(
+  staff: Doc<"staff">,
+  p: Payday,
+  schedule?: Pick<Schedule, "oldReserveHeld" | "paydays" | "rolling">,
+): string | null {
+  if (staff.rollingFrom === undefined || schedule === undefined) return null;
+  if (staff.reserveFoldKey === p.key) return null;
+  if (staff.status !== "active") return "They have left.";
+  if (staff.lastWorkingDay !== undefined)
+    return "A last working day is set: any reserve held is paid with the final settlement.";
+  if (p.status === "on_hold") return "This payday is on hold.";
+  if (p.override?.amount != null)
+    return "This payday has a fixed amount. Remove it (Edit) to add the reserve.";
+  if (schedule.oldReserveHeld > 0) return null;
+  const rolling = schedule.rolling;
+  const next = rolling
+    ? ` Their reserve now is ${dayMonth(rolling.startDate)} – ${dayMonth(rolling.endDate)}${rolling.dueDate ? `, paid with that month's salary on ${dayMonth(rolling.dueDate)}` : ""}.`
+    : "";
+  if (staff.reserveFoldKey) {
+    const at = schedule.paydays.find((x) => x.key === staff.reserveFoldKey);
+    if (at && at.status !== "paid") return null; // it can be moved here
+    return `The Joining Reserve was paid with the payday of ${at ? dayMonth(at.dueDate) : "another payday"}.${next}`;
+  }
+  return `No Joining Reserve is held (paid, forfeited, or none).${next}`;
+}
+
 export function paydayRow(
   staff: Doc<"staff">,
   p: Payday,
   today: string,
-  schedule?: Pick<Schedule, "oldReserveHeld" | "heldBack" | "holdBacks">,
+  schedule?: Pick<
+    Schedule,
+    "oldReserveHeld" | "heldBack" | "holdBacks" | "paydays" | "rolling"
+  >,
 ) {
   const canTakeReserve =
     staff.status === "active" &&
     staff.lastWorkingDay === undefined &&
     p.status !== "paid" &&
-    p.status !== "on_hold";
+    p.status !== "on_hold" &&
+    p.override?.amount == null;
+  const foldedElsewhere =
+    staff.reserveFoldKey && staff.reserveFoldKey !== p.key
+      ? (schedule?.paydays.find((x) => x.key === staff.reserveFoldKey) ?? null)
+      : null;
   return {
     kind: "payday" as const,
     staffId: staff._id,
@@ -49,9 +88,17 @@ export function paydayRow(
     /** Reserve held before the move to the rolling reserve, paid with this payday. */
     reserveIncluded: Math.round(p.reserveIncluded),
     /** Rolling reserve: the old reserve still held, which "Add reserve to payout" adds here (0: none, or not this payday). */
-    reserveToAdd: canTakeReserve ? (schedule?.oldReserveHeld ?? 0) : 0,
+    reserveToAdd: canTakeReserve
+      ? (schedule?.oldReserveHeld ?? 0) ||
+        Math.round(foldedElsewhere?.reserveIncluded ?? 0)
+      : 0,
+    /** The reserve is on another payday (this date): adding it here moves it. */
+    reserveMovesFrom:
+      canTakeReserve && foldedElsewhere ? foldedElsewhere.dueDate : null,
     /** The old reserve was added to this payday (it can be taken off again). */
     reserveAdded: staff.reserveFoldKey === p.key,
+    /** Rolling reserve: why "Add reserve to payout" can't be used here (null: it can, or it doesn't apply). */
+    reserveNote: reserveNoteFor(staff, p, schedule),
     /** Held back from this payday, to be paid later. */
     heldBack: p.heldBack,
     /** Held back earlier, paid with this payday ("Take held back off" undoes it). */

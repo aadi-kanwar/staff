@@ -214,7 +214,12 @@ from the 1st of a month you choose (up to 2 months back). After that:
   stays held, shown on its own under **Reserves held** (Dashboard, Payroll,
   the person's Paydays tab), never as due or overdue. When paying them,
   **Add reserve to payout** in the payment dialog adds it to that payday
-  (and **Take reserve off** undoes it). Their rolling reserve starts after.
+  (and **Take reserve off** undoes it). Straight away, the next reserve is
+  days 1–10 of the month after that payday's period (e.g. added to the 10 Jan
+  payout for December → 1–10 Jan). The button is on every unpaid payday:
+  on another payday it moves the reserve there (until the first one is
+  paid); where it can't be used it is greyed out with the reason (no Joining
+  Reserve held, a fixed amount, on hold, leaving).
 - People who join afterwards have no Joining Reserve and no reserve in the
   month they join; theirs starts with days 1–10 of the next month. Only
   Monthly (10th) can be chosen for anyone from then on.

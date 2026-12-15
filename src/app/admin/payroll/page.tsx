@@ -355,6 +355,14 @@ export default function PayrollPage() {
                             heldBackPaid={
                               row.kind === "payday" ? row.heldBackPaid : 0
                             }
+                            reserveNote={
+                              row.kind === "payday" ? row.reserveNote : null
+                            }
+                            reserveMovesFrom={
+                              row.kind === "payday"
+                                ? row.reserveMovesFrom
+                                : null
+                            }
                           />
                         ) : null}
                         {row.kind === "payday" && row.editable ? (

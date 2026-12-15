@@ -77,6 +77,8 @@ export function RecordPaymentDialog({
   reserveAdded = 0,
   heldBackToAdd = 0,
   heldBackPaid = 0,
+  reserveNote = null,
+  reserveMovesFrom = null,
 }: {
   staffId: Id<"staff">;
   paydayKey: string;
@@ -91,6 +93,10 @@ export function RecordPaymentDialog({
   heldBackToAdd?: number;
   /** Money held back earlier, already added to this payout (it can be taken off). */
   heldBackPaid?: number;
+  /** Rolling reserve: why the reserve can't be added here (shown with the button greyed out). */
+  reserveNote?: string | null;
+  /** The reserve is on another payday (this date): adding it here moves it. */
+  reserveMovesFrom?: string | null;
 }) {
   const record = useMutation(api.payments.record);
   const addReserve = useMutation(api.paydays.addReserve);
@@ -198,9 +204,22 @@ export function RecordPaymentDialog({
           {reserveToAdd > 0 ? (
             <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle px-3 py-2 text-sm">
               <span>
-                Reserve still held: <strong>{formatINR(reserveToAdd)}</strong>{" "}
-                (Joining Reserve). Add it to this payout to clear it; the
-                rolling reserve (days 1–10) starts after.
+                {reserveMovesFrom ? (
+                  <>
+                    The Joining Reserve (
+                    <strong>{formatINR(reserveToAdd)}</strong>) is on the payday
+                    of {formatDay(reserveMovesFrom, "d MMM")}. Add it here to
+                    move it to this payout.
+                  </>
+                ) : (
+                  <>
+                    Reserve still held:{" "}
+                    <strong>{formatINR(reserveToAdd)}</strong> (Joining
+                    Reserve). Add it to this payout to clear it; the next
+                    reserve (days 1–10 of the month after this payout&apos;s
+                    period) starts straight away.
+                  </>
+                )}
               </span>
               <Button
                 type="button"
@@ -226,6 +245,18 @@ export function RecordPaymentDialog({
                 onClick={() => changeReserve(false)}
               >
                 Take reserve off
+              </Button>
+            </div>
+          ) : reserveNote ? (
+            <div className="flex flex-col gap-2 rounded-md border border-border bg-subtle px-3 py-2 text-sm">
+              <span className="text-foreground-secondary">{reserveNote}</span>
+              <Button
+                type="button"
+                variant="secondary"
+                className="self-start"
+                disabled
+              >
+                Add reserve to payout
               </Button>
             </div>
           ) : null}
