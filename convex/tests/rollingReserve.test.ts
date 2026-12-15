@@ -597,4 +597,49 @@ describe("holding back and holding pay", () => {
       status: "absent",
     });
   });
+
+  test("a payday with a fixed amount can't take the reserve or a hold back", async () => {
+    const { admin, s, due } = await setup();
+    await admin.as.mutation(api.rollingReserve.start, { from: "2027-04-01" });
+    const may = await due("2027-05-10");
+    await admin.as.mutation(api.paydays.change, {
+      staffId: s.staffId,
+      paydayKey: may.key,
+      dueDate: null,
+      amount: 15_000,
+      note: "Agreed",
+    });
+    for (const call of [
+      admin.as.mutation(api.paydays.addReserve, {
+        staffId: s.staffId,
+        paydayKey: may.key,
+        add: true,
+      }),
+      admin.as.mutation(api.paydays.holdBack, {
+        staffId: s.staffId,
+        paydayKey: may.key,
+        amount: 1_000,
+        note: "",
+      }),
+    ])
+      expect(await errorCode(call)).toBe("CONFLICT");
+    // And a payday with money held back from it can't get a fixed amount.
+    const jun = await due("2027-06-10");
+    await admin.as.mutation(api.paydays.holdBack, {
+      staffId: s.staffId,
+      paydayKey: jun.key,
+      amount: 1_000,
+      note: "",
+    });
+    expect(
+      await errorCode(
+        admin.as.mutation(api.paydays.change, {
+          staffId: s.staffId,
+          paydayKey: jun.key,
+          dueDate: null,
+          amount: 20_000,
+        }),
+      ),
+    ).toBe("CONFLICT");
+  });
 });
