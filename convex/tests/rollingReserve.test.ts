@@ -301,4 +301,118 @@ describe("moving everyone to the rolling reserve", () => {
       held[1].net,
     ]);
   });
+
+  test("undo puts everyone's pay back as it was; money moves back with it", async () => {
+    const t = await setupTest("2027-03-20");
+    const admin = await createAdmin(t);
+    const s = await createStaffMember(t, admin, {
+      joinDate: "2027-01-01",
+      payMode: "half_16day",
+    });
+    const get = async (id = s.staffId) =>
+      (await admin.as.query(api.people.get, { staffId: id }))!;
+    const before = await get();
+    await admin.as.mutation(api.rollingReserve.start, { from: "2027-03-01" });
+    // Changes made while it was on: a payment, a raise, a new joiner.
+    const march = (await get()).schedule.paydays.find(
+      (p) => p.dueDate === "2027-04-10",
+    )!;
+    await admin.as.mutation(api.payments.record, {
+      staffId: s.staffId,
+      paydayKey: march.key,
+      amount: 5_000,
+      paidOn: "2027-03-20",
+      mode: "upi",
+    });
+    await admin.as.mutation(api.people.reviseTerms, {
+      staffId: s.staffId,
+      effectiveFrom: "2027-05-01",
+      monthlySalary: 36_000,
+      payMode: "monthly_10th",
+    });
+    const fresh = await createStaffMember(t, admin, {
+      joinDate: "2027-03-20",
+      payMode: "monthly_10th",
+    });
+    expect(
+      (await admin.as.query(api.rollingReserve.status, {})).onRolling,
+    ).toBe(2);
+
+    await admin.as.mutation(api.rollingReserve.undo, {});
+
+    const status = await admin.as.query(api.rollingReserve.status, {});
+    expect([status.from, status.onRolling]).toEqual([null, 0]);
+    const after = await get();
+    expect(after.schedule.rollingFrom).toBeNull();
+    // The old rows are back; the raise stays, on the old pay mode.
+    expect(
+      after.terms.map((r) => [r.effectiveFromDate, r.monthlySalary, r.payMode]),
+    ).toEqual([
+      ...before.terms.map((r) => [
+        r.effectiveFromDate,
+        r.monthlySalary,
+        r.payMode,
+      ]),
+      ["2027-05-01", 36_000, "half_16day"],
+    ]);
+    // The payment now sits on a payday that exists.
+    const paidOn = after.schedule.paydays.filter((p) => p.paid > 0);
+    expect(paidOn.map((p) => p.paid)).toEqual([5_000]);
+    expect(after.schedule.reserve.status).toBe("held");
+    // The joiner gets a Joining Reserve again.
+    expect((await get(fresh.staffId)).schedule.reserve.exists).toBe(true);
+    // It can be started again.
+    expect(
+      (
+        await admin.as.mutation(api.rollingReserve.start, {
+          from: "2027-03-01",
+        })
+      ).moved,
+    ).toBe(2);
+  });
+
+  test("undo is refused, naming the person, if a payday would be overpaid", async () => {
+    const t = await setupTest("2027-03-20");
+    const admin = await createAdmin(t);
+    const s = await createStaffMember(t, admin, {
+      name: "Asha",
+      joinDate: "2027-01-01",
+      payMode: "monthly_10th",
+    });
+    await admin.as.mutation(api.rollingReserve.start, { from: "2027-03-01" });
+    const get = async () =>
+      (await admin.as.query(api.people.get, { staffId: s.staffId }))!;
+    const march = (await get()).schedule.paydays.find(
+      (p) => p.dueDate === "2027-04-10",
+    )!;
+    await admin.as.mutation(api.paydays.addReserve, {
+      staffId: s.staffId,
+      paydayKey: march.key,
+      add: true,
+    });
+    const withReserve = (await get()).schedule.paydays.find(
+      (p) => p.key === march.key,
+    )!;
+    await admin.as.mutation(api.payments.record, {
+      staffId: s.staffId,
+      paydayKey: march.key,
+      amount: withReserve.net,
+      paidOn: "2027-03-20",
+      mode: "upi",
+    });
+    let message = "";
+    try {
+      await admin.as.mutation(api.rollingReserve.undo, {});
+    } catch (e) {
+      message = (e as { data: { message: string } }).data.message;
+    }
+    expect(message).toMatch(/^Asha: .*already paid/);
+    // Nothing changed.
+    const status = await admin.as.query(api.rollingReserve.status, {});
+    expect(status.from).toBe("2027-03-01");
+    expect(
+      (await get()).schedule.paydays.find((p) => p.key === march.key)!
+        .reserveAdded,
+    ).toBe(true);
+  });
 });

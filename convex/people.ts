@@ -1133,6 +1133,10 @@ export const deleteStaff = adminMutation({
         .collect(),
       reservePeriods: await reservePeriodsOf(ctx, staff._id),
       paydayOverrides: await overridesOf(ctx, staff._id),
+      rollingSnapshots: await ctx.db
+        .query("rollingSnapshots")
+        .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
+        .collect(),
     };
     for (const list of Object.values(rows))
       for (const doc of list) await ctx.db.delete(doc._id);
@@ -1494,10 +1498,17 @@ export async function applyTerms(
   staff: Doc<"staff">,
   terms: Terms[],
   write: () => Promise<void>,
-  /** The rolling reserve start the new schedule uses, when it's being set now. */
-  rollingFrom?: string,
+  /**
+   * Rolling reserve fields being changed now: a start month to set, or null
+   * to clear it (undo); `reserveFoldKey: null` clears "Add reserve to payout".
+   */
+  changes: { rollingFrom?: string | null; reserveFoldKey?: null } = {},
 ): Promise<number> {
-  const problem = rollingTermsProblem(rollingFrom ?? staff.rollingFrom, terms);
+  const rollingFrom =
+    changes.rollingFrom === undefined
+      ? (staff.rollingFrom ?? null)
+      : changes.rollingFrom;
+  const problem = rollingTermsProblem(rollingFrom, terms);
   if (problem) throw appError("INVALID_INPUT", problem);
   const today = todayInIndia();
   const input = await engineInputFor(ctx, staff, today, RELINK_UPCOMING);
@@ -1505,7 +1516,8 @@ export async function applyTerms(
   const after = computeSchedule({
     ...input,
     terms,
-    rollingFrom: rollingFrom ?? input.rollingFrom,
+    rollingFrom,
+    ...(changes.reserveFoldKey === null ? { reserveFoldKey: null } : {}),
   });
   await write();
   const keys = moneyKeys(staff, after);
@@ -1545,7 +1557,11 @@ export async function applyTerms(
     moved += 1;
   }
   // The old reserve added to a payday that's gone moves with its days.
-  if (staff.reserveFoldKey && !keys.has(staff.reserveFoldKey)) {
+  if (
+    changes.reserveFoldKey === undefined &&
+    staff.reserveFoldKey &&
+    !keys.has(staff.reserveFoldKey)
+  ) {
     const to = target(staff.reserveFoldKey);
     await ctx.db.patch(staff._id, { reserveFoldKey: to ?? undefined });
   }

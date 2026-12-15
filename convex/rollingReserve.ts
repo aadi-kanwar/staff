@@ -11,14 +11,19 @@
  *    periods) is paid with their first monthly payday from that month;
  *  - people who join from then on have no Joining Reserve.
  * A leaver's pay after their last day goes on hold until the admin decides.
+ *
+ * `undo` turns it off again: each person's salary rows go back to how they
+ * were before the move (saved in `rollingSnapshots`), and their money moves
+ * back with their paydays.
  */
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { writeAudit } from "./lib/audit";
 import { joinIndexFromRealDate } from "./lib/companyCalendar";
-import { appError } from "./lib/errors";
+import { type AppErrorData, appError } from "./lib/errors";
 import { adminMutation, adminQuery } from "./lib/functions";
+import { withMoneyCheck } from "./lib/moneyGuard";
 import type { Terms } from "./lib/payroll";
 import { termsOf, toTerms } from "./lib/staffData";
 import { todayInIndia } from "./lib/time";
@@ -69,6 +74,8 @@ export const status = adminQuery({
       earliest: monthFirst(today, -MAX_MONTHS_BACK),
       latest: monthFirst(today, MAX_MONTHS_AHEAD),
       suggested: monthFirst(today),
+      /** People on the rolling reserve (undo changes their pay). */
+      onRolling: staff.filter((s) => s.rollingFrom !== undefined).length,
     };
   },
 });
@@ -109,6 +116,19 @@ async function moveStaff(
     staff,
     terms,
     async () => {
+      // Saved first, so "Undo rolling reserve" can put the rows back.
+      const snapshot = await ctx.db.insert("rollingSnapshots", {
+        organizationId: staff.organizationId,
+        staffId: staff._id,
+        from,
+        rows: docs.map((d) => ({
+          termsId: d._id,
+          payMode: d.payMode,
+          cycleDays: d.cycleDays,
+          payDelayDays: d.payDelayDays,
+        })),
+        createdAt: Date.now(),
+      });
       for (const d of later)
         if (d.payMode !== "monthly_10th")
           await ctx.db.patch(d._id, {
@@ -116,8 +136,8 @@ async function moveStaff(
             cycleDays: undefined,
             payDelayDays: undefined,
           });
-      if (needsRow)
-        await ctx.db.insert("salaryTerms", {
+      if (needsRow) {
+        const added = await ctx.db.insert("salaryTerms", {
           staffId: staff._id,
           effectiveFromIndex: start,
           monthlySalary: atStart!.monthlySalary,
@@ -125,9 +145,11 @@ async function moveStaff(
           createdBy: ctx.admin.userId,
           createdAt: Date.now(),
         });
+        await ctx.db.patch(snapshot, { addedTermsId: added });
+      }
       await ctx.db.patch(staff._id, { rollingFrom: from });
     },
-    from,
+    { rollingFrom: from },
   );
 }
 
@@ -193,5 +215,127 @@ export const start = adminMutation({
       });
     }
     return { moved, from };
+  },
+});
+
+type Fields = Pick<Terms, "payMode" | "cycleDays" | "payDelayDays">;
+const modeOf = (t: Fields): Fields => ({
+  payMode: t.payMode,
+  cycleDays: t.cycleDays,
+  payDelayDays: t.payDelayDays,
+});
+
+/** Puts one person's salary rows back as they were before the move. */
+async function undoStaff(
+  ctx: MutationCtx,
+  staff: Doc<"staff">,
+): Promise<number> {
+  const snapshots = await ctx.db
+    .query("rollingSnapshots")
+    .withIndex("by_staff", (q) => q.eq("staffId", staff._id))
+    .collect();
+  const snapshot = snapshots.at(-1);
+  const saved = new Map(snapshot?.rows.map((r) => [r.termsId, r]) ?? []);
+  const docs = (await termsOf(ctx, staff._id)).sort(
+    (a, b) => a.effectiveFromIndex - b.effectiveFromIndex,
+  );
+  const terms: Terms[] = [];
+  const patches: { id: Doc<"salaryTerms">["_id"]; mode: Fields }[] = [];
+  const deletes: Doc<"salaryTerms">["_id"][] = [];
+  for (const d of docs) {
+    const prev = terms.at(-1);
+    const old = saved.get(d._id);
+    // The row the move added: gone again, unless its salary was changed since.
+    if (snapshot?.addedTermsId === d._id && prev !== undefined) {
+      if (prev.monthlySalary === d.monthlySalary) {
+        deletes.push(d._id);
+        continue;
+      }
+    }
+    // Rows from before the move get their old pay mode back; rows added
+    // since (salary changes) take the pay mode in force before them.
+    const mode = old ? modeOf(old) : prev ? modeOf(prev) : modeOf(d);
+    terms.push({
+      effectiveFromIndex: d.effectiveFromIndex,
+      monthlySalary: d.monthlySalary,
+      ...mode,
+    });
+    if (
+      mode.payMode !== d.payMode ||
+      mode.cycleDays !== d.cycleDays ||
+      mode.payDelayDays !== d.payDelayDays
+    )
+      patches.push({ id: d._id, mode });
+  }
+  try {
+    return await withMoneyCheck(ctx, staff, () =>
+      applyTerms(
+        ctx,
+        staff,
+        terms,
+        async () => {
+          for (const id of deletes) await ctx.db.delete(id);
+          for (const { id, mode } of patches)
+            await ctx.db.patch(id, {
+              payMode: mode.payMode,
+              cycleDays: mode.cycleDays,
+              payDelayDays: mode.payDelayDays,
+            });
+          await ctx.db.patch(staff._id, {
+            rollingFrom: undefined,
+            reserveFoldKey: undefined,
+          });
+          for (const s of snapshots) await ctx.db.delete(s._id);
+        },
+        { rollingFrom: null, reserveFoldKey: null },
+      ),
+    );
+  } catch (e) {
+    if (e instanceof ConvexError) {
+      const data = e.data as AppErrorData;
+      throw appError(data.code, `${staff.name}: ${data.message}`);
+    }
+    throw e;
+  }
+}
+
+/**
+ * Turns the rolling reserve off for the organisation. All or nothing: if
+ * anyone's payday would end up with more paid than it owes, nothing changes
+ * and the error names that person.
+ */
+export const undo = adminMutation({
+  args: {},
+  handler: async (ctx) => {
+    const organization = ctx.admin.organization;
+    if (organization.rollingReserveFrom === undefined)
+      throw appError("CONFLICT", "The rolling reserve isn't on.");
+    let restored = 0;
+    let money = 0;
+    for (const staff of await orgStaff(ctx, organization._id)) {
+      if (staff.rollingFrom === undefined) continue;
+      money += await undoStaff(ctx, staff);
+      restored += 1;
+    }
+    // Anything left over (people moved and then deleted).
+    for (const s of await ctx.db
+      .query("rollingSnapshots")
+      .withIndex("by_org", (q) => q.eq("organizationId", organization._id))
+      .collect())
+      await ctx.db.delete(s._id);
+    await ctx.db.patch(organization._id, { rollingReserveFrom: undefined });
+    await writeAudit(ctx, {
+      organizationId: organization._id,
+      actorUserId: ctx.admin.userId,
+      action: "rolling_reserve.undone",
+      entityType: "organizations",
+      entityId: organization._id,
+      metadata: {
+        from: organization.rollingReserveFrom,
+        staffRestored: restored,
+        moneyMoved: money,
+      },
+    });
+    return { restored };
   },
 });
