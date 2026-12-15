@@ -52,11 +52,11 @@ describe("salary changes from any day", () => {
       }),
     );
     const cut = s.paydays.find((p) => p.cycleStartDate === "2027-04-16")!;
-    // 16–19 Apr at ₹30,000 ÷ 32, still paid on its usual payday.
+    // 16–19 Apr at ₹30,000 ÷ 30, still paid on its usual payday.
     expect([cut.cycleEndDate, cut.dueDate, cut.net]).toEqual([
       "2027-04-19",
       "2027-05-01",
-      3_750,
+      4_000,
     ]);
     const next = s.paydays.find((p) => p.cycleStartDate === "2027-04-20")!;
     // 20–30 Apr at ₹36,000 ÷ 30, paid on 10 May.
@@ -273,7 +273,7 @@ describe("paying out the reserve with extra days, and a new reserve", () => {
     const may17 = after.schedule.paydays.find(
       (p) => p.dueDate === "2027-05-17",
     )!;
-    expect([may17.counts.reserved, may17.net]).toEqual([13, 2_813]);
+    expect([may17.counts.reserved, may17.net]).toEqual([13, 3_000]);
 
     // A second new reserve can't overlap the first.
     expect(
@@ -313,9 +313,9 @@ describe("paying out the reserve with extra days, and a new reserve", () => {
     ]);
 
     // The dashboard counts the new reserve, not the Joining Reserve already paid out.
-    expect(
-      (await admin.as.query(api.dashboard.summary, {})).reservesHeld,
-    ).toBe(10_000);
+    expect((await admin.as.query(api.dashboard.summary, {})).reservesHeld).toBe(
+      10_000,
+    );
 
     // When they leave, only the new reserve is in the final settlement.
     await admin.as.mutation(api.people.setLastWorkingDay, {

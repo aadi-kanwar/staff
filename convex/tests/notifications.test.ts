@@ -121,8 +121,8 @@ describe("notifications", () => {
     await t.mutation(internal.notifications.sendDue, {});
     const messages = await queued(t);
     expect(messages.map((m) => [m.title, m.body])).toEqual([
-      ["Salary day: Asha Rao", "₹15,000 for Asha Rao"],
-      ["Salary day: Ravi Kumar", "₹15,000 for Ravi Kumar"],
+      ["Salary day: Asha Rao", "₹16,000 for Asha Rao"],
+      ["Salary day: Ravi Kumar", "₹16,000 for Ravi Kumar"],
     ]);
     // Not again at the next run.
     at("2027-04-15", "09:10");

@@ -25,10 +25,10 @@ test("the sample data covers both modes, the Feb edge case and an exited employe
   const admin = await signedInAs(t, adminId);
   const list = await admin.query(api.people.list, {});
   expect(list.map((s) => [s.name, s.status, s.payModeLabel])).toEqual([
-    ["Asha Rao", "active", "Half-salary (16-day)"],
-    ["Meena Joshi", "active", "Half-salary (16-day)"],
+    ["Asha Rao", "active", "16-day cycle"],
+    ["Meena Joshi", "active", "16-day cycle"],
     ["Ravi Kumar", "active", "Monthly (10th)"],
-    ["Suresh Patel", "exited", "Half-salary (16-day)"],
+    ["Suresh Patel", "exited", "16-day cycle"],
   ]);
   const meena = (await admin.query(api.people.get, {
     staffId: list[1].staffId,

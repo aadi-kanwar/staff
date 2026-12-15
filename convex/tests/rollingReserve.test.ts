@@ -450,7 +450,7 @@ describe("moving everyone to the rolling reserve", () => {
       p.dueDate,
       p.net,
     ]);
-    expect(rows[0]).toEqual(["2027-02-10", "2027-02-25", "2027-02-25", 15_000]);
+    expect(rows[0]).toEqual(["2027-02-10", "2027-02-25", "2027-02-25", 16_000]);
     // 26–30 Feb (company calendar) = 5 days, on 10 Mar; with the reserve added, 10 days more.
     expect(rows[1]).toEqual(["2027-02-26", "2027-03-01", "2027-03-10", 5_000]);
     expect(view.schedule.paydays[1].reserveToAdd).toBe(10_000);

@@ -99,7 +99,7 @@ describe("editing every part of a profile", () => {
       monthlySalary: 32_000,
       payMode: "half_16day",
     });
-    expect((await detail()).schedule.paydays[0].net).toBe(16_000);
+    expect((await detail()).schedule.paydays[0].net).toBe(17_067);
 
     await admin.as.mutation(api.people.reviseTerms, {
       staffId: s.staffId,
@@ -130,7 +130,7 @@ describe("editing every part of a profile", () => {
     expect(moved.terms[1].effectiveFromDate).toBe("2027-04-16");
     expect(
       moved.schedule.paydays.find((p) => p.dueDate === "2027-05-01")!.net,
-    ).toBe(20_000);
+    ).toBe(21_333);
 
     expect(
       await errorCode(

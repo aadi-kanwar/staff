@@ -66,7 +66,7 @@ describe("attendance", () => {
     const april = detail.schedule.paydays.find(
       (p) => p.dueDate === "2027-04-15",
     )!;
-    expect(april.net).toBe(13_125);
+    expect(april.net).toBe(14_000);
     const month = await admin.as.query(api.attendance.month, {
       staffId: s.staffId,
       month: "2027-03",
@@ -122,7 +122,7 @@ describe("adjustments and payments", () => {
     expect(
       (await admin.as.query(api.people.get, { staffId: s.staffId }))!.schedule
         .next!.net,
-    ).toBe(13_500);
+    ).toBe(14_500);
 
     setToday("2027-04-15");
     await admin.as.mutation(api.payments.record, {
@@ -136,23 +136,23 @@ describe("adjustments and payments", () => {
       staffId: s.staffId,
     }))!;
     expect(after.schedule.paydays[0].status).toBe("partially_paid");
-    expect(after.schedule.pending).toBe(3_500);
+    expect(after.schedule.pending).toBe(4_500);
     expect(
       await errorCode(
         admin.as.mutation(api.payments.record, {
           staffId: s.staffId,
           paydayKey: target,
-          amount: 4_000,
+          amount: 5_000,
           paidOn: "2027-04-15",
           mode: "cash",
         }),
       ),
     ).toBe("INVALID_INPUT");
     const home = await s.as.query(api.staff.home, {});
-    expect(home.pending).toBe(3_500);
+    expect(home.pending).toBe(4_500);
     const overview = await admin.as.query(api.paydays.overview, {});
     expect(overview.rows.find((r) => r.key === target)?.outstanding).toBe(
-      3_500,
+      4_500,
     );
   });
 
@@ -173,7 +173,7 @@ describe("adjustments and payments", () => {
     expect(
       await errorCode(
         admin.as.mutation(api.payments.recordMany, {
-          items: [item(apr, 15_000), item(may, 20_000)],
+          items: [item(apr, 16_000), item(may, 20_000)],
         }),
       ),
     ).toBe("INVALID_INPUT");
@@ -181,7 +181,7 @@ describe("adjustments and payments", () => {
       await t.run((ctx) => ctx.db.query("payments").collect()),
     ).toHaveLength(0);
     await admin.as.mutation(api.payments.recordMany, {
-      items: [item(apr, 15_000), item(may, 15_000)],
+      items: [item(apr, 16_000), item(may, 16_000)],
     });
     expect(
       (await admin.as.query(api.people.get, { staffId: s.staffId }))!.schedule
@@ -225,7 +225,7 @@ describe("salary revisions", () => {
     }))!;
     expect(
       after.schedule.paydays.find((p) => p.dueDate === "2027-05-17")!.net,
-    ).toBe(18_000);
+    ).toBe(19_200);
     expect(after.schedule.reserve.amount).toBe(10_000);
     expect(after.terms).toHaveLength(2);
     const audit = await t.run((ctx) => ctx.db.query("auditLog").collect());
@@ -274,7 +274,7 @@ describe("exit and final settlement", () => {
     await admin.as.mutation(api.payments.record, {
       staffId: s.staffId,
       paydayKey: `${s.staffId}:${dayIndex(2027, 4, 15)}`,
-      amount: 15_000,
+      amount: 16_000,
       paidOn: "2027-04-15",
       mode: "cash",
     });
@@ -287,14 +287,14 @@ describe("exit and final settlement", () => {
       staffId: s.staffId,
     }))!;
     expect(detail.schedule.settlement!.totalOutstanding).toBe(
-      15_000 + 8_438 + 10_000,
+      16_000 + 9_000 + 10_000,
     );
     const result = await admin.as.mutation(api.people.confirmSettlement, {
       staffId: s.staffId,
       paidOn: "2027-05-11",
       mode: "bank",
     });
-    expect(result.totalPaid).toBe(33_438);
+    expect(result.totalPaid).toBe(35_000);
     const record = await t.run((ctx) => ctx.db.get(s.staffId));
     expect(record?.status).toBe("exited");
     expect(record?.reserveStatus).toBe("released");
@@ -349,7 +349,7 @@ describe("exit and final settlement", () => {
     }))!;
     expect(detail.schedule.settlement!.reserveAmount).toBe(0);
     expect(detail.schedule.settlement!.totalOutstanding).toBe(
-      15_000 + 15_000 + 8_438,
+      16_000 + 16_000 + 9_000,
     );
     const audit = await t.run((ctx) => ctx.db.query("auditLog").collect());
     expect(
