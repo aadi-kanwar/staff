@@ -20,6 +20,8 @@ const monthly = (from: string, salary = 30_000): Terms => ({
 
 /** The March payday's key (where the old reserve is added in these tests). */
 const MARCH = `s1:${joinIndexFromRealDate("2027-04-10")}`;
+/** The February payday's key (paid 10 Mar). */
+const FEB = `s1:${joinIndexFromRealDate("2027-03-10")}`;
 
 function input(
   overrides: Partial<EngineInput> & { joinDate: string },
@@ -59,52 +61,61 @@ describe("rolling reserve (engine)", () => {
     expect(march.net).toBe(40_000);
     expect(s.reserve.foldedInto).toBe(march.key);
     expect([s.heldReserve, s.oldReserveHeld]).toEqual([0, 0]);
-    expect(s.rolling?.startDate).toBe("2027-03-01");
+    // Straight away, the next reserve is 1–10 April (the month after the
+    // payout's period), still to come.
+    expect(s.rolling).toMatchObject({
+      startDate: "2027-04-01",
+      upcoming: true,
+      dueDate: "2027-05-10",
+    });
     // Other months are unchanged.
     const feb = s.paydays.find((p) => p.cycleStartDate === "2027-02-01")!;
     expect([feb.reserveIncluded, feb.net]).toEqual([0, 30_000]);
   });
 
   test("the reserve is days 1–10 of the month, from its 10th to the next 10th", () => {
-    const mid = computeSchedule(input({ joinDate: "2027-01-01" }));
+    const base = { joinDate: "2027-01-01", reserveFoldKey: FEB };
+    const mid = computeSchedule(input(base));
     expect(mid.rolling).toMatchObject({
       startDate: "2027-03-01",
       endDate: "2027-03-10",
       amount: 10_000,
       dueDate: "2027-04-10",
     });
-    const before10th = computeSchedule(
-      input({ joinDate: "2027-01-01", today: "2027-04-09" }),
-    );
+    const before10th = computeSchedule(input({ ...base, today: "2027-04-09" }));
     expect(before10th.rolling?.startDate).toBe("2027-03-01");
-    const on10th = computeSchedule(
-      input({ joinDate: "2027-01-01", today: "2027-04-10" }),
-    );
+    const on10th = computeSchedule(input({ ...base, today: "2027-04-10" }));
     expect(on10th.rolling?.startDate).toBe("2027-04-01");
-    // Before the move's first 10th: the month before it isn't a reserve.
-    const early = computeSchedule(
-      input({ joinDate: "2027-01-01", today: "2027-03-05" }),
-    );
-    expect(early.rolling).toBeNull();
+    // Before the move's first 10th: the month before it isn't a reserve;
+    // it's the move's month, being worked.
+    const early = computeSchedule(input({ ...base, today: "2027-03-05" }));
+    expect(early.rolling).toMatchObject({
+      startDate: "2027-03-01",
+      upcoming: false,
+    });
   });
 
   test("absent days lower the reserve", () => {
     const s = computeSchedule(
       input({
         joinDate: "2027-01-01",
+        reserveFoldKey: FEB,
         attendance: { "2027-03-02": "absent", "2027-03-03": "half_day" },
       }),
     );
     expect(s.rolling?.amount).toBe(8_500);
   });
 
-  test("people joining under it have no Joining Reserve and no reserve in their first month", () => {
+  test("people joining under it have no Joining Reserve; their first reserve is the next month", () => {
     const joined = computeSchedule(
       input({ joinDate: "2027-03-15", today: "2027-03-20" }),
     );
     expect(joined.reserve.exists).toBe(false);
     expect(joined.heldReserve).toBe(0);
-    expect(joined.rolling).toBeNull();
+    expect(joined.rolling).toMatchObject({
+      startDate: "2027-04-01",
+      upcoming: true,
+    });
     const first = joined.paydays[0];
     expect([first.cycleStartDate, first.dueDate, first.net]).toEqual([
       "2027-03-15",
@@ -217,9 +228,12 @@ describe("moving everyone to the rolling reserve", () => {
       true,
     ]);
     expect(added.schedule.heldReserve).toBe(0);
-    // No rolling reserve in March (1–14 was paid on the 16-day cycle); it
-    // starts with 1–10 April.
-    expect(added.schedule.rolling).toBeNull();
+    // Straight away the next reserve is 1–10 April (1–14 March was paid on
+    // the 16-day cycle; the rest of March is on this payout).
+    expect(added.schedule.rolling).toMatchObject({
+      startDate: "2027-04-01",
+      upcoming: true,
+    });
     setToday("2027-04-12");
     expect(
       (await admin.as.query(api.people.get, { staffId: s.staffId }))!.schedule
@@ -641,5 +655,65 @@ describe("holding back and holding pay", () => {
         }),
       ),
     ).toBe("CONFLICT");
+  });
+
+  test("every unpaid payday offers the reserve: added, moved, or why not", async () => {
+    const { t, admin, s, get, due } = await setup();
+    await admin.as.mutation(api.rollingReserve.start, { from: "2027-04-01" });
+    const apr = await due("2027-04-10");
+    const may = await due("2027-05-10");
+    expect([apr.reserveToAdd, may.reserveToAdd]).toEqual([10_000, 10_000]);
+    await admin.as.mutation(api.paydays.addReserve, {
+      staffId: s.staffId,
+      paydayKey: apr.key,
+      add: true,
+    });
+    // The next reserve (1–10 April, after March's payout) starts straight away.
+    expect((await get()).schedule.rolling?.startDate).toBe("2027-04-01");
+    // May's payday can take it instead: it moves.
+    const may2 = await due("2027-05-10");
+    expect([may2.reserveToAdd, may2.reserveMovesFrom]).toEqual([
+      10_000,
+      "2027-04-10",
+    ]);
+    await admin.as.mutation(api.paydays.addReserve, {
+      staffId: s.staffId,
+      paydayKey: may.key,
+      add: true,
+    });
+    expect([
+      (await due("2027-04-10")).net,
+      (await due("2027-05-10")).net,
+    ]).toEqual([apr.net, may.net + 10_000]);
+    expect((await get()).schedule.rolling).toMatchObject({
+      startDate: "2027-05-01",
+      upcoming: true,
+    });
+    // Once paid there, it can't move back; the other paydays say why.
+    await admin.as.mutation(api.payments.record, {
+      staffId: s.staffId,
+      paydayKey: may.key,
+      amount: may.net + 10_000,
+      paidOn: "2027-04-12",
+      mode: "upi",
+    });
+    expect((await due("2027-06-10")).reserveNote).toMatch(
+      /paid with the payday of 10 May/,
+    );
+    // Someone with no Joining Reserve held is told so, with their reserve.
+    const released = await createStaffMember(t, admin, {
+      joinDate: "2027-01-01",
+      payMode: "monthly_10th",
+      reserveStatus: "released",
+    });
+    await admin.as.mutation(api.rollingReserve.start, { from: "2027-04-01" });
+    const view = (await admin.as.query(api.people.get, {
+      staffId: released.staffId,
+    }))!;
+    const row = view.schedule.paydays.find((p) => p.dueDate === "2027-05-10")!;
+    expect(row.reserveToAdd).toBe(0);
+    expect(row.reserveNote).toMatch(
+      /No Joining Reserve is held.*1 Apr – 10 Apr/,
+    );
   });
 });

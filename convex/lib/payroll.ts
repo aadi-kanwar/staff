@@ -334,6 +334,8 @@ export type RollingReserve = {
   /** The payday that pays them, and its date. */
   paydayKey: string | null;
   dueDate: string | null;
+  /** The next reserve, starting after today (e.g. right after the old reserve was added to a payout). */
+  upcoming: boolean;
 };
 
 export type ReservePeriod = {
@@ -1044,18 +1046,31 @@ export function computeSchedule(input: EngineInput): Schedule {
     (p) => p.outstanding,
   );
 
-  // The rolling reserve now: days 1–10 of a month (not the joining month),
-  // from the 10th of that month until the 10th of the next.
+  // The rolling reserve: days 1–10 of a month, from the 10th of that month
+  // until the 10th of the next. Never before the move, the month after
+  // joining, or a month whose 1st is still on a shorter cycle (those days are
+  // paid by that cycle). Once the old reserve is added to a payout, the next
+  // reserve is the month after that payout's period, straight away.
   let rolling: RollingReserve | null = null;
   if (rollingIndex !== null && lastIndex === null && oldReserveHeld === 0) {
-    const month = rollingReserveMonth(todayIndex);
-    // Only months paid monthly from their 1st (a shorter cycle still running
-    // in the month of the move pays those days itself).
-    if (
-      month >= rollingIndex &&
-      month > monthStart(joinIndex) &&
-      termsOn(input.terms, month).payMode === "monthly_10th"
-    ) {
+    const byDate = rollingReserveMonth(todayIndex);
+    const afterFold =
+      foldIndex >= 0
+        ? monthStart(cycles[foldIndex].endIndex) + DAYS_PER_MONTH
+        : Number.NEGATIVE_INFINITY;
+    let month = Math.max(
+      byDate,
+      afterFold,
+      rollingIndex,
+      monthStart(joinIndex) + DAYS_PER_MONTH,
+    );
+    for (
+      let k = 0;
+      k < 24 && termsOn(input.terms, month).payMode !== "monthly_10th";
+      k += 1
+    )
+      month += DAYS_PER_MONTH;
+    if (termsOn(input.terms, month).payMode === "monthly_10th") {
       const from = Math.max(month, earningStartIndex);
       const to = month + ROLLING_RESERVE_DAYS - 1;
       let exactAmount = 0;
@@ -1077,6 +1092,7 @@ export function computeSchedule(input: EngineInput): Schedule {
           amount: Math.round(exactAmount),
           paydayKey: payday?.key ?? null,
           dueDate: payday?.dueDate ?? null,
+          upcoming: month > todayIndex,
         };
     }
   }

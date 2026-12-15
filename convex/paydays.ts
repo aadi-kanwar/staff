@@ -288,7 +288,12 @@ export const addReserve = adminMutation({
           "CONFLICT",
           "A last working day is set: the reserve is paid with the final settlement.",
         );
-      if (schedule.oldReserveHeld <= 0)
+      // Already on another payday: moved here (refused if that one would
+      // then be overpaid).
+      const moving =
+        staff.reserveFoldKey !== undefined &&
+        staff.reserveFoldKey !== args.paydayKey;
+      if (!moving && schedule.oldReserveHeld <= 0)
         throw appError("CONFLICT", "No reserve is held for them.");
       if (payday.override?.amount != null)
         throw appError(
@@ -297,7 +302,9 @@ export const addReserve = adminMutation({
         );
       if (payday.status === "paid" || payday.status === "on_hold")
         throw appError("CONFLICT", "Choose a payday that isn't paid yet.");
-      await ctx.db.patch(staff._id, { reserveFoldKey: args.paydayKey });
+      await withMoneyCheck(ctx, staff, () =>
+        ctx.db.patch(staff._id, { reserveFoldKey: args.paydayKey }),
+      );
     } else {
       if (staff.reserveFoldKey !== args.paydayKey)
         throw appError("CONFLICT", "The reserve isn't on that payday.");
@@ -316,7 +323,17 @@ export const addReserve = adminMutation({
       staffId: staff._id,
       metadata: {
         paydayKey: args.paydayKey,
-        amount: args.add ? schedule.oldReserveHeld : payday.reserveIncluded,
+        amount: args.add
+          ? schedule.oldReserveHeld ||
+            Math.round(
+              schedule.paydays.find((p) => p.key === staff.reserveFoldKey)
+                ?.reserveIncluded ?? 0,
+            )
+          : payday.reserveIncluded,
+        movedFrom:
+          args.add && staff.reserveFoldKey !== args.paydayKey
+            ? (staff.reserveFoldKey ?? null)
+            : null,
       },
     });
     return null;

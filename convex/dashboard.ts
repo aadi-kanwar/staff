@@ -13,7 +13,7 @@ import { todayInIndia } from "./lib/time";
 
 function rollingSummary(entries: { schedule: Schedule }[]) {
   const rows = entries.flatMap(({ schedule }) =>
-    schedule.rolling ? [schedule.rolling] : [],
+    schedule.rolling && !schedule.rolling.upcoming ? [schedule.rolling] : [],
   );
   if (rows.length === 0) return null;
   const first = rows[0];
@@ -82,7 +82,9 @@ export const summary = adminQuery({
             a +
             schedule.heldReserve +
             schedule.heldBack +
-            (schedule.rolling?.amount ?? 0),
+            (schedule.rolling && !schedule.rolling.upcoming
+              ? schedule.rolling.amount
+              : 0),
           0,
         ),
       /** Rolling reserve (days 1–10 of a month, paid on the next 10th): its dates and total. */

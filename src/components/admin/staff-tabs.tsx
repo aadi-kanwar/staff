@@ -1099,6 +1099,8 @@ export function PaydaysTab({ data }: Props) {
                         }
                         heldBackToAdd={row.heldBackToAdd}
                         heldBackPaid={row.heldBackPaid}
+                        reserveNote={row.reserveNote}
+                        reserveMovesFrom={row.reserveMovesFrom}
                       />
                     ) : null}
                     {editable && row.holdable ? (
@@ -1904,8 +1906,8 @@ function RollingReserveCard({ data }: Props) {
             <DetailList
               rows={[
                 {
-                  label: "Reserve days",
-                  value: `${formatDay(rolling.startDate, "d MMM")} – ${formatDay(rolling.endDate, "d MMM yyyy")}`,
+                  label: rolling.upcoming ? "Next reserve" : "Reserve days",
+                  value: `${formatDay(rolling.startDate, "d MMM")} – ${formatDay(rolling.endDate, "d MMM yyyy")}${rolling.upcoming ? " (still to come)" : ""}`,
                 },
                 {
                   label: "Amount",
